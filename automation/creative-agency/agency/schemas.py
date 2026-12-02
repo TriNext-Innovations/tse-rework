@@ -123,6 +123,7 @@ class ShotCheck(BaseModel):
     damaged_or_dirty: bool  # torn seals, scuffs, dust, tape, broken parts
     looks_real: bool  # a believable photograph, not warped or melted
     is_the_photographed_product: bool  # the physical product in the original photo, not a picture printed on its box
+    shows_the_right_quantity: bool  # one cartridge for a single product; the whole set only for a set
     issues: list[str]
     verdict: Literal["use", "reject"]
 

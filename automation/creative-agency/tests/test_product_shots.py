@@ -132,10 +132,10 @@ def test_rejected_photo_swaps_the_product(make_ctx, db, monday):
         if bad["handle"] is None:
             bad["handle"] = "first"
             return ShotCheck(is_cartridge=True, packaging_visible=True, text_or_logo_visible=True,
-                             damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, issues=["supplier box behind the cartridge"],
+                             damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, shows_the_right_quantity=True, issues=["supplier box behind the cartridge"],
                              verdict="reject")
         return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
-                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, issues=[], verdict="use")
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, shows_the_right_quantity=True, issues=[], verdict="use")
 
     ctx = make_ctx(llm=FakeLLM(db, script={"shot_check": check}), catalogue=big_store())
     pipeline.ensure_planned(ctx)
@@ -211,7 +211,7 @@ def test_retrofit_adds_the_product_and_keeps_the_ad(make_ctx, db, monday):
 def test_retrofit_remakes_an_ad_whose_photo_is_unusable(make_ctx, db, monday):
     def check(user, images):
         return ShotCheck(is_cartridge=True, packaging_visible=True, text_or_logo_visible=True,
-                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, issues=["supplier box"], verdict="reject")
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, shows_the_right_quantity=True, issues=["supplier box"], verdict="reject")
     ctx, cr = _old_style_spotlight(make_ctx, db)
     ctx.llm.script["shot_check"] = check
     out = pipeline.retrofit_spotlights(ctx)
@@ -228,7 +228,7 @@ def test_a_picture_printed_on_the_box_is_not_the_product(make_ctx, db, monday):
     def check(user, images):
         seen.append(len(images or []))
         return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
-                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=False,
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=False, shows_the_right_quantity=True,
                          issues=["the original shows only a box; the cartridge was the picture printed on it"],
                          verdict="use")
     ctx = make_ctx(llm=FakeLLM(db, script={"shot_check": check}), catalogue=big_store())
@@ -304,3 +304,35 @@ def test_old_spend_on_a_post_does_not_block_its_product_photo(make_ctx, db, mond
                   VALUES ('visual', 'fal', 'fal-ai/flux-2-pro', 0.33, 'reservation', %s)""",
                (f"assignment:{spot['id']}:job:999",))
     assert pipeline.prepare_shots(ctx)["status"] == "shot_ready"
+
+
+def test_a_set_photo_for_a_single_cartridge_is_rejected(make_ctx, db, monday):
+    asked = []
+
+    def check(user, images):
+        asked.append(user)
+        return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True,
+                         shows_the_right_quantity=False, issues=["four cartridges for a single black toner"],
+                         verdict="use")
+    ctx = make_ctx(llm=FakeLLM(db, script={"shot_check": check}), catalogue=big_store())
+    pipeline.ensure_planned(ctx)
+    before = first_spotlight(db)
+    pipeline.prepare_shots(ctx)
+    assert before["product"]["title"] in asked[0]  # the check knows what is being sold
+    row = db.one("SELECT * FROM product_shots WHERE handle = %s", (before["product"]["handle"],))
+    assert row["status"] == "rejected" and "four cartridges" in row["reason"]
+
+
+def test_support_line_and_price_hold_contrast_on_a_mid_tone_ground():
+    """The scrim used to be sized for the headline colour only; a cyan support
+    line on a mid-brown wall then read 3.9-4.1 and the ad was rejected."""
+    from PIL import Image as PILImage
+    ground = PILImage.new("RGB", (1088, 1360), (104, 88, 80))
+    buf = io.BytesIO()
+    ground.save(buf, "PNG")
+    for accent in ("cyan", "lime", "none"):
+        r = render(buf.getvalue(), layout="spotlight", headline="HP CC530A Black.", eyebrow="Compatible laser toner",
+                   price="R350", support_line="Yes, someone still stocks toner for your older HP.",
+                   text_zone="top", tone="dark", accent=accent)
+        assert r.contrast["support"] >= 4.5 and r.contrast["price"] >= 4.5, (accent, r.contrast)

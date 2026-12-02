@@ -525,6 +525,7 @@ def _advance_shot(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
         release(ctx, a["id"], None, f"product shot check: {exc}")
         return {"status": "error", "error": str(exc)}
     usable = (check.verdict == "use" and check.is_cartridge and check.looks_real and check.is_the_photographed_product
+              and check.shows_the_right_quantity
               and not check.packaging_visible and not check.text_or_logo_visible and not check.damaged_or_dirty)
     key, _ = ctx.storage.put(f"products/{handle}", cutout, "png")
     ctx.db.execute(

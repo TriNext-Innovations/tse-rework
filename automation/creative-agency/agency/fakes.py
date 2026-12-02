@@ -162,7 +162,8 @@ class FakeLLM:
     def _shot_check(self, user, images):
         from .schemas import ShotCheck
         return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
-                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, issues=[],
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True,
+                         shows_the_right_quantity=True, issues=[],
                          verdict="use")
 
     def _analyst(self, user, images):

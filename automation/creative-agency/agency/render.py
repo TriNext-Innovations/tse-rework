@@ -299,9 +299,19 @@ def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str 
     text_block_top = zone.y + 56 if text_zone == "top" else zone.y + zone.h - 56 - logo_row_h - gap - block_h
     text_area = Box(MARGIN - 8, max(0, text_block_top - 8), measure + 16,
                     min(H, block_h + gap + logo_row_h + 16))
+    # Every colour set on this ground must hold contrast, not just the headline's:
+    # the support line and price use the accent (or a softer grey) and fail first.
+    support_rgb = ACCENTS[accent] if (accent != "none" and tone == "dark") else (
+        (200, 200, 200) if tone == "dark" else (42, 42, 42))
+    price_rgb = ACCENTS[accent] if (accent != "none" and tone == "dark") else text_rgb
+    colours = {text_rgb, support_rgb} | ({price_rgb} if price else set())
+
+    def worst(img: Image.Image) -> float:
+        return min(region_worst_contrast(img, text_area, c) for c in colours)
+
     if layout != "editorial":
         strength = 0.0
-        while region_worst_contrast(canvas, text_area, text_rgb) < MIN_CONTRAST and strength < 0.92:
+        while worst(canvas) < MIN_CONTRAST and strength < 0.92:
             strength += 0.12
             canvas = _scrim(canvas, zone, tone, min(strength, 0.92), fade=160)
         if layout == "caption_band":
@@ -320,8 +330,6 @@ def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str 
         if bar_y > zone.y + 8:
             draw.rectangle((MARGIN, bar_y, MARGIN + 64, bar_y + 6), fill=ACCENTS[accent])
 
-    support_rgb = ACCENTS[accent] if (accent != "none" and tone == "dark") else (
-        (200, 200, 200) if tone == "dark" else (42, 42, 42))
     y = text_block_top
     if eyebrow:
         draw.text((MARGIN, y), eyebrow, font=eyebrow_font, fill=support_rgb)
@@ -331,7 +339,6 @@ def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str 
     y += headline_h
     if price:
         price_font = headline_font(price_size)
-        price_rgb = ACCENTS[accent] if (accent != "none" and tone == "dark") else text_rgb
         draw.text((MARGIN, y), price, font=price_font, fill=price_rgb)
         boxes["price"] = Box(MARGIN, y, int(price_font.getlength(price)), price_h)
         y += price_h
