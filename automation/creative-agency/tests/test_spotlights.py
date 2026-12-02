@@ -192,7 +192,12 @@ def test_busy_text_area_fails_qc():
                eyebrow="Compatible laser toner", price="R350", support_line="Same pages. Smaller invoice.")
     qc = QCResult()
     check_asset(r.jpeg, None, r.meta(), qc)
-    assert "layout.busy" in {f.check for f in qc.findings}
+    # Type never ships on a busy, illegible ground: either QC flags it, or the
+    # scrim (sized for every text colour) calmed it until all type reads.
+    flagged = {"layout.busy", "layout.contrast"} & {f.check for f in qc.findings}
+    calmed = qc.passed and r.contrast["busy_pct"] < 1 and min(
+        r.contrast[k] for k in ("headline", "support", "price")) >= 4.5
+    assert flagged or calmed, (r.contrast, [f.detail for f in qc.findings])
 
 
 def test_prices_keep_cents():

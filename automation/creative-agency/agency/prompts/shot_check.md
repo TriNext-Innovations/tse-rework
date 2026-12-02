@@ -23,6 +23,11 @@ Answer from the pixels:
   sells.
 
 - `is_cartridge`: the subject is clearly a printer consumable.
+- `shows_the_right_quantity`: the cut-out shows as many cartridges as the
+  product named in the request. A single cartridge ("HP CC530A Black", "Canon
+  725") must appear exactly once: a row of four colours for a single black
+  toner suggests the price buys all four, which is false. Only a product named
+  as a set or multipack ("CMYK", "set", "pack", "multipack") may show several.
 - `packaging_visible`: any box, carton, sleeve, blister or bag, even a corner.
 - `text_or_logo_visible`: any printed text, logo, label or sticker on the
   product or around it, even small, blurred or half-erased, and any brand name
@@ -33,7 +38,8 @@ Answer from the pixels:
 - `looks_real`: a believable photograph of a real object, not warped, melted,
   smeared or with impossible geometry.
 
-`verdict` is "use" only when the cut-out is the photographed product, the
+`verdict` is "use" only when the cut-out is the photographed product in the
+right quantity, the
 subject is a cartridge, nothing is packaging, there is no text or logo, it is
 clean and it looks real. Otherwise "reject",
 with each problem in `issues`.
