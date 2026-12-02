@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pytest
 from PIL import Image
+from psycopg.types.json import Jsonb
 
 from agency import pipeline, productshot
 from agency.config import SAST
@@ -171,3 +172,48 @@ def test_provider_failure_returns_the_reservation(make_ctx, db, monday):
     net = db.one("SELECT coalesce(sum(amount_usd), 0) AS s FROM spend_ledger WHERE category = 'visual' AND ref LIKE %s",
                  (f"%shot:{handle}",))
     assert float(net["s"]) == 0
+
+
+def _old_style_spotlight(make_ctx, db, **kw):
+    """An approved spotlight as made before product shots: no product in the image."""
+    from tests.test_spotlights import _approve_first_spotlight
+    ctx = make_ctx(catalogue=FakeCatalogue(), **kw)
+    pipeline.ensure_planned(ctx)
+    cr = _approve_first_spotlight(ctx, db)
+    a = db.one("SELECT * FROM assignments WHERE id = %s", (cr["assignment_id"],))
+    concept = db.one("SELECT * FROM concepts WHERE id = %s", (cr["concept_id"],))
+    r = pipeline.render_creative(ctx.storage.read(cr["raw_asset"]), a, concept, cr["art_brief"], cr["layout"], None)
+    key, digest = ctx.storage.put(f"final/old-{cr['id']}", r.jpeg, "jpg")
+    db.execute("UPDATE creatives SET final_asset = %s, final_sha256 = %s, art_brief = art_brief || %s WHERE id = %s",
+               (key, digest, Jsonb({"render": r.meta()}), cr["id"]))
+    db.execute("DELETE FROM product_shots")
+    return ctx, db.one("SELECT * FROM creatives WHERE id = %s", (cr["id"],))
+
+
+def test_retrofit_adds_the_product_and_keeps_the_ad(make_ctx, db, monday):
+    ctx, cr = _old_style_spotlight(make_ctx, db)
+    db.execute("UPDATE creatives SET human_approval = 'approved' WHERE id = %s", (cr["id"],))
+    out = pipeline.retrofit_spotlights(ctx)
+    mine = [o for o in out if o["creative_id"] == cr["id"]]
+    assert mine and mine[0]["status"] == "product_added"
+    after = db.one("SELECT * FROM creatives WHERE id = %s", (cr["id"],))
+    assert "product" in after["art_brief"]["render"]["boxes"]
+    assert after["final_sha256"] != cr["final_sha256"]
+    assert after["raw_asset"] == cr["raw_asset"] and after["concept_id"] == cr["concept_id"]  # same plate, same copy
+    assert after["caption_facebook"] == cr["caption_facebook"]
+    assert after["human_approval"] is None  # the reviewer approved the old image, not this one
+    assert pipeline.retrofit_spotlights(ctx) == []  # idempotent
+
+
+def test_retrofit_remakes_an_ad_whose_photo_is_unusable(make_ctx, db, monday):
+    def check(user, images):
+        return ShotCheck(is_cartridge=True, packaging_visible=True, text_or_logo_visible=True,
+                         damaged_or_dirty=False, looks_real=True, issues=["supplier box"], verdict="reject")
+    ctx, cr = _old_style_spotlight(make_ctx, db)
+    ctx.llm.script["shot_check"] = check
+    out = pipeline.retrofit_spotlights(ctx)
+    mine = [o for o in out if o["creative_id"] == cr["id"]]
+    assert mine and mine[0]["status"] == "remade"
+    assert db.one("SELECT status FROM creatives WHERE id = %s", (cr["id"],))["status"] == "rejected"
+    assert db.one("SELECT status FROM assignments WHERE id = %s", (cr["assignment_id"],))["status"] == "new"
+    assert not db.one("SELECT 1 AS x FROM schedule WHERE creative_id = %s", (cr["id"],))

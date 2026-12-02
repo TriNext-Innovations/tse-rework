@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     ms = sub.add_parser("memory", help="search all concepts ever written")
     ms.add_argument("query")
     sub.add_parser("upcoming", help="the next 14 days of slots")
+    sub.add_parser("retrofit-spotlights", help="add the real product to queued spotlights made without it")
     sub.add_parser("report", help="weekly performance report for last week")
     d = sub.add_parser("demo", help="offline end-to-end dry run with fakes")
     d.add_argument("--slots", type=int, default=4)
@@ -58,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     ctx = build_ctx()
     if args.cmd == "migrate":
         _print({"applied": ctx.db.migrate()})
+    elif args.cmd == "retrofit-spotlights":
+        _print(pipeline.retrofit_spotlights(ctx))
     elif args.cmd == "plan":
         _print(pipeline.ensure_planned(ctx))
     elif args.cmd == "cycle":
