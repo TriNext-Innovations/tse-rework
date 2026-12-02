@@ -78,6 +78,7 @@ class Env:
                 "director": os.environ.get("MODEL_DIRECTOR", default_model),
                 "art_director": os.environ.get("MODEL_ART_DIRECTOR", default_model),
                 "qc_vision": os.environ.get("MODEL_QC_VISION", default_model),
+                "shot_check": os.environ.get("MODEL_SHOT_CHECK", os.environ.get("MODEL_QC_VISION", default_model)),
                 "analyst": os.environ.get("MODEL_ANALYST", default_model),
                 "news_editor": os.environ.get("MODEL_NEWS_EDITOR", default_model),
             },

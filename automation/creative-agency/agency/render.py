@@ -229,10 +229,12 @@ def _logo(tone: str, width: int) -> Image.Image:
 
 def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str = "",
            text_zone: str = "bottom", tone: str = "dark", accent: str = "none",
-           cta: str = "tse.co.za", eyebrow: str = "", price: str = "") -> RenderResult:
+           cta: str = "tse.co.za", eyebrow: str = "", price: str = "",
+           product_image: bytes | None = None) -> RenderResult:
     """`eyebrow` and `price` are for product spotlights: a small line above the
     headline ("Compatible laser toner") and the price set large below it, both
-    straight from store data."""
+    straight from store data. `product_image` is the cut-out of the real
+    product (transparent PNG), set on the plate's surface opposite the type."""
     if layout not in {"gallery", "poster", "editorial", "caption_band", "spotlight"}:
         raise RenderError(f"unknown layout {layout}")
     if not headline.strip():
@@ -305,9 +307,14 @@ def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str 
         if layout == "caption_band":
             canvas = _scrim(canvas, zone, tone, 0.94, fade=0)
 
+    boxes: dict[str, Box] = {}
+    if product_image is not None:
+        if layout != "spotlight":
+            raise RenderError("a product image needs the spotlight layout")
+        canvas, boxes["product"] = place_product(canvas, product_image, zone)
+
     ground = canvas.copy()  # contrast is measured against the ground, before type
     draw = ImageDraw.Draw(canvas)
-    boxes: dict[str, Box] = {}
     if accent != "none":
         bar_y = text_block_top - 22
         if bar_y > zone.y + 8:
@@ -353,6 +360,38 @@ def render(plate_bytes: bytes, *, layout: str, headline: str, support_line: str 
     canvas.convert("RGB").save(out, "JPEG", quality=92, optimize=True, subsampling=0)
     return RenderResult(jpeg=out.getvalue(), width=W, height=H, layout=layout, headline_lines=lines,
                         headline_size=size, support_lines=support_lines, boxes=boxes, contrast=contrast)
+
+
+def place_product(canvas: Image.Image, cutout: bytes, text_zone: Box) -> tuple[Image.Image, Box]:
+    """Stand the product cut-out on the plate in the space the type leaves,
+    centred, as large as fits, with a soft contact shadow under it."""
+    product = Image.open(io.BytesIO(cutout)).convert("RGBA")
+    top_is_text = text_zone.y == 0
+    area_top = text_zone.y + text_zone.h + 16 if top_is_text else MARGIN
+    area_bottom = H - 96 if top_is_text else text_zone.y - 16
+    area = Box(MARGIN, area_top, W - 2 * MARGIN, area_bottom - area_top)
+    if area.h < 160:
+        raise RenderError("no room for the product")
+    # About 60% of the measure: big enough to read as the product, small enough to sit in the scene.
+    scale = min(area.w * 0.62 / product.width, area.h * 0.9 / product.height)
+    pw, ph = max(1, int(product.width * scale)), max(1, int(product.height * scale))
+    product = product.resize((pw, ph), Image.Resampling.LANCZOS)
+    x = (W - pw) // 2
+    y = area.y + area.h - ph
+    alpha = product.getchannel("A")
+    out = canvas.convert("RGBA")
+    # Ambient occlusion: the silhouette, blurred and dropped a little.
+    ambient = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    ambient.paste((0, 0, 0, 255), (x, y + 10), alpha.point(lambda v: int(v * 0.35)))
+    out = Image.alpha_composite(out, ambient.filter(ImageFilter.GaussianBlur(22)))
+    # Contact shadow: a flat dark ellipse where the base meets the surface.
+    contact = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    sh = max(10, ph // 9)
+    ImageDraw.Draw(contact).ellipse((x + pw * 0.04, y + ph - sh * 0.6, x + pw * 0.96, y + ph + sh * 0.4),
+                                    fill=(0, 0, 0, 150))
+    out = Image.alpha_composite(out, contact.filter(ImageFilter.GaussianBlur(max(6, sh // 2))))
+    out.alpha_composite(product, (x, y))
+    return out.convert("RGB"), Box(x, y, pw, ph)
 
 
 def busyness(img: Image.Image, box: Box, threshold: int = 10) -> float:

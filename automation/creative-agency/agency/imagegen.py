@@ -56,6 +56,8 @@ class FalClient:
         except httpx.HTTPError as exc:
             raise GenerationError(f"result: {exc}", retryable=True) from exc
         data = self._check(resp, "result")
+        if not data.get("images") and (data.get("image") or {}).get("url"):
+            data["images"] = [data["image"]]  # single-image models (background removal)
         images = data.get("images") or []
         if not images or not images[0].get("url"):
             raise GenerationError(f"result has no image: {str(data)[:300]}")

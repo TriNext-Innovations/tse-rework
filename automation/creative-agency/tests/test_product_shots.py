@@ -1,0 +1,173 @@
+"""Product shots: spotlights show the real cartridge, never the supplier's box or name."""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime
+
+import pytest
+from PIL import Image
+
+from agency import pipeline, productshot
+from agency.config import SAST
+from agency.fakes import (
+    FakeCatalogue,
+    FakeFal,
+    FakeLLM,
+    synthetic_matte,
+    synthetic_plate,
+)
+from agency.render import render
+from agency.schemas import ShotCheck
+
+
+@pytest.fixture
+def monday(clock):
+    clock.t = datetime(2026, 11, 2, 5, 0, tzinfo=SAST)
+    return clock
+
+
+def big_store(no_photo: set[int] = frozenset()) -> FakeCatalogue:
+    from agency.catalogue import Product
+    brands = ["Brother", "Canon", "HP", "Epson", "Kyocera", "Samsung"]
+    return FakeCatalogue([Product(f"p-{i}", f"{brands[i % 6]} X{i}", f"SKU-{i}", brands[i % 6], "laser", True, 200 + i,
+                                  image_url="" if i in no_photo else f"https://images.example/p-{i}.jpg")
+                          for i in range(40)])
+
+
+def first_spotlight(db):
+    return db.one("SELECT * FROM assignments WHERE product IS NOT NULL ORDER BY slot_at LIMIT 1")
+
+
+def drain_shots(ctx) -> list[dict]:
+    out = []
+    for _ in range(40):
+        r = pipeline.prepare_shots(ctx)
+        if r["status"] == "idle":
+            return out
+        out.append(r)
+    raise AssertionError(f"prepare_shots never went idle: {out[-3:]}")
+
+
+def test_crop_to_alpha_trims_to_the_object():
+    png = productshot.crop_to_alpha(synthetic_matte())
+    img = Image.open(io.BytesIO(png))
+    assert img.mode == "RGBA" and img.width < 1200 and img.height < 896
+    assert img.getchannel("A").getextrema() == (0, 255)
+
+
+def test_crop_to_alpha_refuses_an_empty_matte():
+    empty = io.BytesIO()
+    Image.new("RGBA", (400, 300), (0, 0, 0, 0)).save(empty, "PNG")
+    with pytest.raises(productshot.CutoutError):
+        productshot.crop_to_alpha(empty.getvalue())
+    opaque = io.BytesIO()
+    Image.new("RGBA", (400, 300), (20, 20, 20, 255)).save(opaque, "PNG")
+    with pytest.raises(productshot.CutoutError):
+        productshot.crop_to_alpha(opaque.getvalue())
+
+
+def test_render_stands_the_product_below_the_type():
+    cut = productshot.crop_to_alpha(synthetic_matte())
+    r = render(synthetic_plate(3), layout="spotlight", headline="Canon 054.", eyebrow="Compatible laser toner",
+               price="R350", text_zone="top", product_image=cut)
+    boxes = r.boxes
+    assert "product" in boxes
+    text_bottom = max(boxes[k].y + boxes[k].h for k in ("headline", "price", "logo"))
+    assert boxes["product"].y >= text_bottom  # never under the type
+    assert boxes["product"].y + boxes["product"].h <= r.height
+    img = Image.open(io.BytesIO(r.jpeg)).convert("RGB")
+    cx = boxes["product"].x + boxes["product"].w // 2
+    cy = boxes["product"].y + boxes["product"].h // 2
+    assert sum(img.getpixel((cx, cy))) < 150  # the dark cartridge itself is there
+    assert r.contrast["price"] >= 4.5
+
+
+def test_spotlight_is_not_written_until_its_photo_is_clean(make_ctx, db, monday):
+    fal = FakeFal()
+    ctx = make_ctx(catalogue=FakeCatalogue(), fal=fal)
+    pipeline.ensure_planned(ctx)
+    spot = first_spotlight(db)
+    for _ in range(30):  # develop everything it may; the spotlight must wait
+        if pipeline.develop(ctx)["status"] == "idle":
+            break
+    assert first_spotlight(db)["status"] == "new"
+    assert not db.one("SELECT 1 AS x FROM concepts WHERE assignment_id = %s", (spot["id"],))
+
+    results = drain_shots(ctx)
+    assert {r["status"] for r in results} == {"shot_ready"}
+    shot = db.one("SELECT * FROM product_shots WHERE handle = %s", (spot["product"]["handle"],))
+    assert shot["status"] == "ready" and shot["source_url"] == spot["product"]["image_url"]
+    models = [m for m, _ in fal.submitted]
+    assert models[:2] == [productshot.CLEAN_MODEL, productshot.MATTE_MODEL]
+    clean_input = fal.submitted[0][1]
+    assert clean_input["image_urls"] == [spot["product"]["image_url"]]
+    assert "box" in clean_input["prompt"] and "logo" in clean_input["prompt"]
+    assert ctx.storage.exists(shot["asset"])
+    ledger = db.one("SELECT sum(amount_usd) AS s FROM spend_ledger WHERE category = 'visual' AND ref LIKE %s",
+                    (f"%shot:{spot['product']['handle']}",))
+    assert float(ledger["s"]) == pytest.approx(productshot.CLEAN_COST_USD)
+
+    pipeline.develop(ctx)
+    assert first_spotlight(db)["status"] != "new"  # now it can be written
+
+
+def test_a_photo_once_cleaned_is_reused(make_ctx, db, monday):
+    fal = FakeFal()
+    ctx = make_ctx(catalogue=FakeCatalogue(), fal=fal)
+    pipeline.ensure_planned(ctx)
+    drain_shots(ctx)
+    n = len(fal.submitted)
+    handle = first_spotlight(db)["product"]["handle"]
+    db.execute("UPDATE assignments SET status = 'new' WHERE product->>'handle' = %s", (handle,))
+    drain_shots(ctx)
+    assert len(fal.submitted) == n
+
+
+def test_rejected_photo_swaps_the_product(make_ctx, db, monday):
+    bad = {"handle": None}
+
+    def check(user, images):
+        if bad["handle"] is None:
+            bad["handle"] = "first"
+            return ShotCheck(is_cartridge=True, packaging_visible=True, text_or_logo_visible=True,
+                             damaged_or_dirty=False, looks_real=True, issues=["supplier box behind the cartridge"],
+                             verdict="reject")
+        return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
+                         damaged_or_dirty=False, looks_real=True, issues=[], verdict="use")
+
+    ctx = make_ctx(llm=FakeLLM(db, script={"shot_check": check}), catalogue=big_store())
+    pipeline.ensure_planned(ctx)
+    before = first_spotlight(db)
+    results = drain_shots(ctx)
+    assert results[0]["status"] == "product_swapped" and results[0]["from"] == before["product"]["handle"]
+    rejected = db.one("SELECT * FROM product_shots WHERE handle = %s", (before["product"]["handle"],))
+    assert rejected["status"] == "rejected" and "supplier box" in rejected["reason"]
+    after = db.one("SELECT * FROM assignments WHERE id = %s", (before["id"],))
+    assert after["product"]["handle"] != before["product"]["handle"]
+    assert after["status"] == "new"
+    # A product whose photo failed is never picked again.
+    used = {r["h"] for r in db.query("SELECT product->>'handle' AS h FROM assignments WHERE product IS NOT NULL")}
+    assert before["product"]["handle"] not in used
+
+
+def test_product_without_a_store_photo_is_swapped(make_ctx, db, monday):
+    ctx = make_ctx(catalogue=big_store(no_photo=set(range(0, 40, 2))))  # every other product has no photo
+    pipeline.ensure_planned(ctx)
+    drain_shots(ctx)
+    failed = {r["handle"] for r in db.query("SELECT handle FROM product_shots WHERE status = 'failed'")}
+    assert failed and all(int(h.split("-")[1]) % 2 == 0 for h in failed)
+    live = db.query("SELECT product->>'handle' AS h, status FROM assignments WHERE product IS NOT NULL")
+    assert live and all(int(r["h"].split("-")[1]) % 2 == 1 for r in live)  # only products with a photo
+
+
+def test_provider_failure_returns_the_reservation(make_ctx, db, monday):
+    ctx = make_ctx(catalogue=FakeCatalogue(), fal=FakeFal(fail_submit=True))
+    pipeline.ensure_planned(ctx)
+    handle = first_spotlight(db)["product"]["handle"]
+    pipeline.prepare_shots(ctx)
+    row = db.one("SELECT * FROM product_shots WHERE handle = %s", (handle,))
+    assert row["status"] == "failed"
+    net = db.one("SELECT coalesce(sum(amount_usd), 0) AS s FROM spend_ledger WHERE category = 'visual' AND ref LIKE %s",
+                 (f"%shot:{handle}",))
+    assert float(net["s"]) == 0

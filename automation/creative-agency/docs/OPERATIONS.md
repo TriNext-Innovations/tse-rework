@@ -72,7 +72,7 @@ About every 4th–5th post (random, continuing week to week) sells one real prod
 The system picks it from the live store (`MEDUSA_STORE_URL` + `MEDUSA_PUBLISHABLE_KEY`):
 compatibles only, no product repeated within 8 weeks, no brand twice in a row. The
 product name, "Compatible laser toner" and the price are set in type from store data;
-the image is product-free (TSE has no photography of its own stock). Before publishing,
+the image shows the real product (see "Product shots" below). Before publishing,
 the price is read again: if it changed, the ad is re-rendered with the new price; if the
 product is gone, the slot is held and alerted; if the store is unreachable, it retries.
 Without the store settings, spotlights are simply skipped.
@@ -82,6 +82,25 @@ were planned before the change: each future slot at a spotlight time gets a prod
 assignment (angle templated from the week's proposition, no strategist call). A
 cancelled assignment at that time is revived and its old concepts retired. Slots at
 other times are left as planned, including any spotlights already there.
+
+## Product shots
+
+A spotlight shows the actual cartridge, never the supplier: the store's photos are
+supplier stock (box, logo, "Pages" banner, label stickers) and none of that may appear
+in a TSE ad. Before any copy is written for a spotlight, the `shots` stage prepares its
+product once:
+
+1. `fal-ai/nano-banana-2/edit` removes the box, banner, logos and stickers from the
+   store photo (~$0.08, reserved against the visual budget),
+2. `fal-ai/birefnet/v2` cuts the cartridge out (fractions of a cent),
+3. the `shot_check` vision stage rejects anything with packaging, text or a logo,
+   damage or artefacts (`MODEL_SHOT_CHECK`, defaults to the QC vision model).
+
+The cut-out is cached in `product_shots` and reused by every later ad for that product.
+A product whose photo fails is swapped for another and never spotlighted again; to
+retry one, delete its row. The art director shoots a plate whose bottom third is an
+empty surface, the renderer stands the cut-out there with a contact shadow, and vision
+QC blocks any box or brand other than TSE.
 
 ## Topical posts
 

@@ -9,7 +9,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from agency.fakes import synthetic_plate
+from agency.fakes import is_matte_model, synthetic_matte, synthetic_plate
 
 
 class _Server:
@@ -77,7 +77,8 @@ class FalHandler(_Base):
         o = self.owner
         path = urlparse(self.path).path
         if path.startswith("/images/"):
-            data = synthetic_plate(7)
+            rid = path.rsplit("/", 1)[1].split(".")[0]
+            data = synthetic_matte() if is_matte_model(o.jobs.get(rid, {}).get("model", "")) else synthetic_plate(7)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
@@ -92,6 +93,8 @@ class FalHandler(_Base):
             return self._json(200, {"status": status, "request_id": rid})
         if o.result_status != 200:
             return self._json(o.result_status, {"detail": "fake result failure"})
+        if is_matte_model(job["model"]):  # background removal answers with a single `image`
+            return self._json(200, {"image": {"url": f"{o.url}/images/{rid}.png", "width": 1200, "height": 896}})
         return self._json(200, {"images": [{"url": f"{o.url}/images/{rid}.png", "width": 1088, "height": 1360}],
                                 "seed": 1})
 

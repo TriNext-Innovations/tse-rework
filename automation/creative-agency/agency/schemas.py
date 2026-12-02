@@ -115,6 +115,17 @@ class VisionReview(BaseModel):
     summary: str
 
 
+class ShotCheck(BaseModel):
+    """Vision verdict on a cleaned product cut-out, before any ad may use it."""
+    is_cartridge: bool  # a printer cartridge, toner or ink bottle is clearly the subject
+    packaging_visible: bool  # any box, carton, blister or bag, even partly
+    text_or_logo_visible: bool  # any letters, numbers, logo or label sticker
+    damaged_or_dirty: bool  # torn seals, scuffs, dust, tape, broken parts
+    looks_real: bool  # a believable photograph, not warped or melted
+    issues: list[str]
+    verdict: Literal["use", "reject"]
+
+
 class Learning(BaseModel):
     observation: str
     evidence: str

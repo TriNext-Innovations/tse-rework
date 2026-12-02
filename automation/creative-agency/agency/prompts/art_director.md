@@ -55,24 +55,32 @@ ask for natural imperfection, real surfaces, believable shadows.
 
 ## Product spotlights
 
-For a PRODUCT SPOTLIGHT the layout is always `spotlight`: product name and price
-set very large in the text zone, over your plate. The plate must contain **no
-cartridges, toner, ink bottles, packaging or printers** — the real product has no
-photography we can use, and a generated one would not be what ships. Shoot an
-atmosphere that suits the product and its buyer instead: morning light on a desk
-corner, a ream of fresh paper, a filing cabinet, ink-dark water for an ink cartridge.
-Leave the text zone (top or bottom 64%) exceptionally calm: an even wall, sky,
-fabric or tabletop with no objects or edges, because three lines of large type
-sit there.
+For a PRODUCT SPOTLIGHT the layout is always `spotlight` and the text zone is
+always the **top**: product name and price set very large in the top 64%, and the
+**real product** in the bottom third. The renderer places a cut-out photo of the
+actual cartridge there, standing on whatever surface your plate shows, with its
+own contact shadow. So your plate is the stage the product stands on:
+
+- The bottom third must be a **clear, level, uncluttered surface** seen from a
+  low three-quarter angle: a desk, a blank sheet of paper, a wooden tabletop, a
+  shelf. Nothing standing on it in the middle 80% of the width; that is where
+  the product goes.
+- Light it softly from one side, so a dark plastic cartridge reads against it.
+  A mid-tone or light surface works better than black.
+- Generate **no cartridges, toner, ink bottles, packaging or printers**
+  yourself: a generated one would not be what ships, and the real one is
+  added afterwards.
+- Leave the top 64% exceptionally calm (an even wall, window light, fabric)
+  because three lines of large type sit there.
 
 Keep spotlight plates **simple enough that they cannot fail**. The type and the
-support line carry the idea; the plate is only a backdrop:
+support line carry the idea; the plate is only the stage:
 - Never printed pages, documents, labels, screens, control panels, indicator
   lights, keypads or anything with marks that could read as text. Generated
   "print" turns into legible gibberish and is rejected every time.
-- One plain, instantly recognisable object at most (a wrapped ream of paper, a
-  mug, a desk lamp, a plant, a folded cloth), small, in the non-text third. Or
-  no object at all: just a clean surface, wall and light.
+- At most one small supporting object (a mug, a plant, a pen), pushed to the
+  very edge of the bottom third so it never competes with the product. Or none:
+  just a clean surface, wall and light.
 - Clean, cared-for surfaces: no heavy dust, lint or debris.
 - If the concept's `visual` asks for something on this list, do not shoot it.
   Shoot the simple version instead.

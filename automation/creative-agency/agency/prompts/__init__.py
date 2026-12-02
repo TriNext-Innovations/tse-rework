@@ -10,12 +10,14 @@ from pathlib import Path
 
 from ..config import BRAND_DIR
 
-PROMPT_VERSION = "2026-11-13.1"
+PROMPT_VERSION = "2026-12-02.1"
 _HERE = Path(__file__).resolve().parent
 
 # Stages that need the full fact sheet; QC and the analyst get it too, so
 # they can catch a claim the copywriter should not have made.
 _STAGES = {"strategist", "copywriter", "director", "art_director", "qc_vision", "analyst", "news_editor"}
+# Stages that judge pixels only: no brand book or facts, which would just cost tokens.
+_BARE = {"shot_check"}
 
 
 def facts() -> dict:
@@ -44,8 +46,10 @@ def facts_block() -> str:
 
 @cache
 def system_prompt(stage: str) -> str:
-    if stage not in _STAGES:
+    if stage not in _STAGES | _BARE:
         raise KeyError(stage)
     stage_text = (_HERE / f"{stage}.md").read_text()
+    if stage in _BARE:
+        return stage_text
     brand = (BRAND_DIR / "brand_book.md").read_text()
     return f"{stage_text}\n\n---\n\n{brand}\n\n---\n\n{facts_block()}\n"
