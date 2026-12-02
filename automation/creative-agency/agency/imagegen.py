@@ -16,6 +16,16 @@ class GenerationError(RuntimeError):
         self.retryable = retryable
 
 
+def _account_blocked(resp: httpx.Response) -> bool:
+    text = resp.text.lower()
+    return resp.status_code in (402, 403) and ("balance" in text or "locked" in text)
+
+
+def is_account_blocked(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return "exhausted balance" in text or "user is locked" in text
+
+
 class FalClient:
     def __init__(self, key: str, base_url: str = "https://queue.fal.run", timeout: float = 60.0):
         self.base_url = base_url.rstrip("/")
@@ -23,7 +33,8 @@ class FalClient:
             "Authorization": f"Key {key}", "Content-Type": "application/json"})
 
     def _check(self, resp: httpx.Response, what: str) -> dict:
-        if resp.status_code == 429 or resp.status_code >= 500:
+        if resp.status_code == 429 or resp.status_code >= 500 or _account_blocked(resp):
+            # Out of credit or locked is the account's problem, not the request's: retry once topped up.
             raise GenerationError(f"{what}: HTTP {resp.status_code} {resp.text[:300]}", retryable=True)
         if resp.status_code >= 400:
             raise GenerationError(f"{what}: HTTP {resp.status_code} {resp.text[:300]}")

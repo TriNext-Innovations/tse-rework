@@ -33,6 +33,42 @@ CLEAN_PROMPT = (
 )
 
 
+COMPOSITE_COST_USD = CLEAN_COST_USD
+
+
+def composite_prompt(text_zone: str) -> str:
+    where = "lower third" if text_zone == "top" else "upper part"
+    empty = "upper two thirds" if text_zone == "top" else "lower two thirds"
+    return (
+        "Place the product from the second image into the first photograph. Put that exact product on the main "
+        f"surface in the {where} of the frame, near the centre, lying or standing flat and level, fully on the "
+        "surface, at a realistic size for a printer cartridge in this scene, seen from the same camera angle and "
+        "perspective as the surface. Match the scene's light and colour, with a natural contact shadow where it "
+        "touches the surface. Keep the product's shape, proportions, colour and details exactly as in the second "
+        "image; do not add any label, sticker, text, letters, numbers or logo to it. Leave everything else in the "
+        f"first photograph unchanged and keep the {empty} empty. No text anywhere in the image."
+    )
+
+
+def data_uri(data: bytes, *, jpeg: bool = False) -> str:
+    """Inline an image for fal (our media store does not serve plates or cut-outs)."""
+    import base64
+    if jpeg:
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=90)
+        data, mime = out.getvalue(), "image/jpeg"
+    else:
+        mime = "image/png"
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
+def composite_payload(plate: bytes, cutout: bytes, text_zone: str) -> dict:
+    return {"prompt": composite_prompt(text_zone),
+            "image_urls": [data_uri(plate, jpeg=True), data_uri(cutout)],
+            "aspect_ratio": "4:5", "output_format": "png"}
+
+
 class CutoutError(ValueError):
     pass
 
@@ -62,6 +98,15 @@ def crop_to_alpha(data: bytes, *, min_share: float = 0.03, pad: int = 6) -> byte
     img = img.crop((max(0, x0 - pad), max(0, y0 - pad), min(img.width, x1 + pad), min(img.height, y1 + pad)))
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+def as_png(data: bytes, max_side: int = 1200) -> bytes:
+    """Any photo as a modest PNG, for a vision call."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.save(out, "PNG")
     return out.getvalue()
 
 

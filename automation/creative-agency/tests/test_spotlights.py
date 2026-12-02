@@ -103,7 +103,8 @@ def test_spotlight_end_to_end(make_ctx, db, monday):
     assert f"/products/{p['handle']}?" in cr["link_url"]
     assert "R" + str(p["price_zar"]) not in cr["caption_facebook"] + cr["caption_instagram"]
     assert "No cartridges" in cr["image_prompt"]  # the model never draws one; the real one is placed
-    assert "product" in meta["boxes"]  # the real cartridge is in the ad
+    assert cr["art_brief"]["composite"]["done"]  # the real cartridge was placed into the photograph
+    assert cr["raw_asset"] == cr["art_brief"]["composite"]["asset"]
     assert cr["art_brief"]["text_zone"] == "top"
 
 
