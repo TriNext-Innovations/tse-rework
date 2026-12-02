@@ -65,6 +65,15 @@ def crop_to_alpha(data: bytes, *, min_share: float = 0.03, pad: int = 6) -> byte
     return out.getvalue()
 
 
+def as_png(data: bytes, max_side: int = 1200) -> bytes:
+    """Any photo as a modest PNG, for a vision call."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
 def on_grey(cutout: bytes) -> bytes:
     """The cut-out on mid grey, as vision sees it: halos, leftover white and
     shadows show up there and would hide on white."""

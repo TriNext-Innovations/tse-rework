@@ -10,7 +10,17 @@ remove the supplier's box, logo and labels. TSE must never show that supplier's
 name or packaging, so be strict: a false "use" puts another company's branding
 into TSE's advertising.
 
+You get two images: first the ORIGINAL store photo, then the CLEANED cut-out.
+
 Answer from the pixels:
+
+- `is_the_photographed_product`: the cut-out shows a physical cartridge that is
+  actually standing in the original photo. False when the original shows only a
+  closed box (or packaging) and the "cartridge" was taken from a picture or
+  illustration printed on that box, or when the cut-out shows a different
+  cartridge from the one photographed. A picture on a box is a generic
+  reference image, not the product, and showing it would misrepresent what TSE
+  sells.
 
 - `is_cartridge`: the subject is clearly a printer consumable.
 - `packaging_visible`: any box, carton, sleeve, blister or bag, even a corner.
@@ -23,6 +33,7 @@ Answer from the pixels:
 - `looks_real`: a believable photograph of a real object, not warped, melted,
   smeared or with impossible geometry.
 
-`verdict` is "use" only when the subject is a cartridge, nothing is packaging,
-there is no text or logo, it is clean and it looks real. Otherwise "reject",
+`verdict` is "use" only when the cut-out is the photographed product, the
+subject is a cartridge, nothing is packaging, there is no text or logo, it is
+clean and it looks real. Otherwise "reject",
 with each problem in `issues`.

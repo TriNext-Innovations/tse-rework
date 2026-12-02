@@ -32,7 +32,7 @@ from .catalogue import (
 )
 from .config import IMAGE_MODELS, SAST, Env
 from .db import Database
-from .imagegen import FalClient, GenerationError
+from .imagegen import FalClient, GenerationError, is_account_blocked
 from .llm import LLM, Image, LLMError
 from .news import NewsError, NewsFeed
 from .prompts import PROMPT_VERSION, usable_fact_ids
@@ -501,8 +501,10 @@ def _advance_shot(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
         if not _fal_done(ctx, job["status_url"]):
             return _shot_waiting(ctx, a, shot, swap)
         matte = ctx.fal.download(ctx.fal.result(job["response_url"])["images"][0]["url"])
+        source = ctx.fal.download(shot["source_url"])
     except GenerationError as exc:
         if exc.retryable:
+            _provider_alert(ctx, exc)
             release(ctx, a["id"], None, f"product shot: {exc}")
             return {"status": "provider_retry"}
         return _fail_shot(ctx, a, handle, "failed", f"provider: {exc}", swap)
@@ -513,13 +515,16 @@ def _advance_shot(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
     product = _as_product(a["product"])
     try:
         check = ctx.llm.run("shot_check", ShotCheck, (
-            f"Product: {product.title} ({product.eyebrow.lower()}).\nIs this photo clean enough for a TSE ad?"),
-            images=[Image(productshot.on_grey(cutout), "image/png")], ref=f"shot:{handle}")
+            f"Product: {product.title} ({product.eyebrow.lower()}).\nFirst image: the original store photo. "
+            "Second image: the cleaned cut-out. Is the cut-out the photographed product, and clean enough for "
+            "a TSE ad?"),
+            images=[Image(productshot.as_png(source), "image/png"), Image(productshot.on_grey(cutout), "image/png")],
+            ref=f"shot:{handle}")
     except (LLMError, BudgetExceeded) as exc:
         release(ctx, a["id"], None, f"product shot check: {exc}")
         return {"status": "error", "error": str(exc)}
-    usable = (check.verdict == "use" and check.is_cartridge and check.looks_real and not check.packaging_visible
-              and not check.text_or_logo_visible and not check.damaged_or_dirty)
+    usable = (check.verdict == "use" and check.is_cartridge and check.looks_real and check.is_the_photographed_product
+              and not check.packaging_visible and not check.text_or_logo_visible and not check.damaged_or_dirty)
     key, _ = ctx.storage.put(f"products/{handle}", cutout, "png")
     ctx.db.execute(
         """UPDATE product_shots SET status = %s, asset = %s, reason = %s, job = job || %s, updated_at = now()
@@ -533,6 +538,16 @@ def _advance_shot(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
     ctx.log("shots", "info", f"product shot ready for {handle}", {"handle": handle, "asset": key})
     release(ctx, a["id"])
     return {"status": "shot_ready", "handle": handle, "asset": key}
+
+
+def _provider_alert(ctx: Ctx, exc: Exception) -> None:
+    """An empty or locked fal account stops every image: say so once a day."""
+    if not is_account_blocked(exc):
+        return
+    if not ctx.db.one("""SELECT 1 AS x FROM events WHERE level = 'alert' AND message LIKE 'fal account blocked%%'
+                         AND created_at > now() - interval '24 hours'"""):
+        ctx.log("produce", "alert", f"fal account blocked (top up the balance); images paused: {str(exc)[:160]}",
+                {"urgent": True})
 
 
 def _fal_done(ctx: Ctx, status_url: str) -> bool:
@@ -957,6 +972,7 @@ def _submit(ctx: Ctx, a: dict, cr: dict, settings: dict) -> str:
         sub = ctx.fal.submit(model, payload)
     except GenerationError as exc:
         if exc.retryable:
+            _provider_alert(ctx, exc)
             ctx.log("produce", "warn", f"fal submit retryable failure: {exc}", {"job_id": job["id"]})
             return "provider_retry"
         with ctx.db.tx() as conn:

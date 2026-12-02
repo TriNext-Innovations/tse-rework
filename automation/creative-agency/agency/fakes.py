@@ -162,7 +162,8 @@ class FakeLLM:
     def _shot_check(self, user, images):
         from .schemas import ShotCheck
         return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
-                         damaged_or_dirty=False, looks_real=True, issues=[], verdict="use")
+                         damaged_or_dirty=False, looks_real=True, is_the_photographed_product=True, issues=[],
+                         verdict="use")
 
     def _analyst(self, user, images):
         return PerformanceReport(headline_summary="[fixture] report", best=[], worst=[],
@@ -236,6 +237,8 @@ class FakeFal:
 
     def download(self, url):
         rid = url.split("/")[2]
+        if rid not in self.jobs:  # a store photo, not a generated image
+            return synthetic_plate(0)
         if is_matte_model(self.jobs[rid]["model"]):
             return synthetic_matte()
         return synthetic_plate(self.jobs[rid]["seed"])
