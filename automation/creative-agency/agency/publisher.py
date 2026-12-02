@@ -18,13 +18,13 @@ from datetime import timedelta
 import httpx
 from psycopg.types.json import Jsonb
 
-from .factcheck import unverified_recently, verify
-from .meta import GraphClient, MetaError
 from .catalogue import CatalogueError, Product
+from .factcheck import unverified_recently, verify
 from .llm import LLMError
-from .pipeline import Ctx, render_creative, vision_review
-from .render import RenderError
+from .meta import GraphClient, MetaError
+from .pipeline import Ctx, product_image, render_creative, vision_review
 from .qc import QCResult, check_asset, stale_facts
+from .render import RenderError
 
 STALE_IN_PROGRESS = timedelta(minutes=10)
 SLOT_LEASE = timedelta(minutes=10)
@@ -166,7 +166,7 @@ def refresh_spotlight(ctx: Ctx, creative: dict) -> list[str]:
     concept = ctx.db.one("SELECT * FROM concepts WHERE id = %s", (creative["concept_id"],))
     try:
         r = render_creative(ctx.storage.read(creative["raw_asset"]), {**a, "product": updated}, concept,
-                            creative["art_brief"], creative["layout"])
+                            creative["art_brief"], creative["layout"], product_image(ctx, stored["handle"]))
     except RenderError as exc:
         return [f"re-render at the new price failed: {exc}"]
     qc = QCResult()
@@ -190,7 +190,7 @@ def refresh_spotlight(ctx: Ctx, creative: dict) -> list[str]:
         conn.execute("INSERT INTO qc_reviews (creative_id, kind, passed, findings) VALUES (%s, 'deterministic', true, %s)",
                      (creative["id"], Jsonb([{"check": "spotlight.price_refresh",
                                               "detail": f"{stored['price_zar']} -> {live.price_zar}"}])))
-    old_label = Product(**{k: stored[k] for k in Product.__dataclass_fields__}).price_label
+    old_label = Product(**{k: stored[k] for k in Product.__dataclass_fields__ if k in stored}).price_label
     ctx.log("publish", "warn", f"{live.title}: store price changed {old_label} → {live.price_label}; "
             f"creative {creative['id']} re-rendered and re-checked before publishing")
     if creative["human_approval"] == "approved" and ctx.db.setting("mode") == "review":

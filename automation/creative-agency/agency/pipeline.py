@@ -1,6 +1,6 @@
 """The agency's stages as idempotent, resumable database transitions.
 
-    plan ─▶ develop ─▶ produce ─▶ qc ─▶ (schedule) ─▶ publish
+    plan ─▶ (product shot) ─▶ develop ─▶ produce ─▶ qc ─▶ (schedule) ─▶ publish
              ▲  copy fails ──────────┘│
              └──────── image fails ───┘ (back to produce)
 
@@ -21,18 +21,39 @@ from datetime import date, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
-from . import memory
+from . import memory, productshot
 from .budget import BudgetExceeded, release_visual, reserve_visual
-from .catalogue import Catalogue, CatalogueError, Product, choose_products, spotlight_indexes
+from .catalogue import (
+    Catalogue,
+    CatalogueError,
+    Product,
+    choose_products,
+    spotlight_indexes,
+)
 from .config import IMAGE_MODELS, SAST, Env
 from .db import Database
 from .imagegen import FalClient, GenerationError
 from .llm import LLM, Image, LLMError
 from .news import NewsError, NewsFeed
 from .prompts import PROMPT_VERSION, usable_fact_ids
-from .qc import QCResult, check_asset, check_copy, check_reassurance, check_repetition, stale_facts
+from .qc import (
+    QCResult,
+    check_asset,
+    check_copy,
+    check_reassurance,
+    check_repetition,
+    stale_facts,
+)
 from .render import RenderError, render
-from .schemas import ArtBrief, CampaignPlan, ConceptSet, DirectorReview, TopicalPick, VisionReview
+from .schemas import (
+    ArtBrief,
+    CampaignPlan,
+    ConceptSet,
+    DirectorReview,
+    ShotCheck,
+    TopicalPick,
+    VisionReview,
+)
 from .storage import Storage
 
 LEASE = timedelta(minutes=20)
@@ -271,7 +292,11 @@ def _pick_products(ctx: Ctx, n: int, rng: random.Random, before: datetime) -> li
     except CatalogueError as exc:
         ctx.log("plan", "warn", f"store unreachable; no product spotlights this week: {exc}")
         return []
-    return choose_products(candidates, n, {r["handle"] for r in recent}, rng, [r["brand"] for r in recent])
+    # A product whose photo could not be cleaned is never spotlighted.
+    unusable = {r["handle"] for r in ctx.db.query(
+        "SELECT handle FROM product_shots WHERE status IN ('rejected', 'failed')")}
+    return choose_products(candidates, n, {r["handle"] for r in recent} | unusable, rng,
+                           [r["brand"] for r in recent])
 
 
 def fill_spotlight_slots(ctx: Ctx) -> list[dict]:
@@ -397,13 +422,189 @@ def release(ctx: Ctx, assignment_id: int, status: str | None = None, error: str 
 
 
 # =============================================================================
+# Product shots: the real cartridge, without the supplier's box or name
+# =============================================================================
+
+def prepare_shots(ctx: Ctx) -> dict:
+    """Make sure the next spotlight's product has a clean photo before any
+    copy is written for it; swap the product if its photo cannot be cleaned."""
+    a = claim(ctx, ("new",), """AND product IS NOT NULL AND NOT EXISTS (SELECT 1 FROM product_shots s
+                                   WHERE s.handle = assignments.product->>'handle' AND s.status = 'ready')""")
+    if not a:
+        return {"status": "idle"}
+    try:
+        return _prepare_shot(ctx, a)
+    except Exception as exc:
+        release(ctx, a["id"], None, f"unexpected: {exc}")
+        raise
+
+
+def _prepare_shot(ctx: Ctx, a: dict, swap: bool = True) -> dict:
+    """With swap=False (retrofitting an ad that already exists) an unusable
+    photo is reported as {"status": "unusable"} instead of changing the product."""
+    handle = a["product"]["handle"]
+    shot = ctx.db.one("SELECT * FROM product_shots WHERE handle = %s", (handle,))
+    if shot and shot["status"] == "ready":
+        return {"status": "shot_ready", "handle": handle, "asset": shot["asset"]}
+    if shot and shot["status"] in ("rejected", "failed"):
+        return _unusable(ctx, a, shot["reason"] or shot["status"], swap)
+    if shot is None:
+        source = a["product"].get("image_url") or ""
+        if not source and ctx.catalogue is not None:
+            try:
+                live = ctx.catalogue.get(handle)
+            except CatalogueError as exc:
+                release(ctx, a["id"], None, f"store unreachable: {exc}")
+                return {"status": "provider_retry"}
+            source = live.image_url if live else ""
+        if not source:
+            ctx.db.execute("""INSERT INTO product_shots (handle, status, reason) VALUES (%s, 'failed', %s)
+                              ON CONFLICT (handle) DO NOTHING""", (handle, "the store has no photo"))
+            return _unusable(ctx, a, "the store has no photo", swap)
+        if ctx.fal is None:
+            release(ctx, a["id"], None, "FAL_KEY not configured; cannot prepare the product shot")
+            return {"status": "no_provider"}
+        try:
+            with ctx.db.tx() as conn:
+                reserve_visual(conn, settings=ctx.db.settings(), assignment_id=a["id"], job_ref=f"shot:{handle}",
+                               provider="fal", model=productshot.CLEAN_MODEL, amount=productshot.CLEAN_COST_USD)
+                shot = conn.execute(
+                    """INSERT INTO product_shots (handle, source_url, status, job, cost_usd)
+                       VALUES (%s, %s, 'pending', '{}'::jsonb, %s) RETURNING *""",
+                    (handle, source, productshot.CLEAN_COST_USD)).fetchone()
+        except BudgetExceeded as exc:
+            release(ctx, a["id"], None, str(exc))
+            return {"status": "budget_blocked"}
+    return _advance_shot(ctx, a, shot, swap)
+
+
+def _unusable(ctx: Ctx, a: dict, reason: str, swap: bool) -> dict:
+    return _swap_product(ctx, a, reason) if swap else {"status": "unusable", "reason": reason}
+
+
+def _advance_shot(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
+    """pending → clean (edit model) → matte (background removal) → check → ready | rejected."""
+    handle, job = shot["handle"], dict(shot["job"] or {})
+    try:
+        if not job.get("phase"):
+            sub = ctx.fal.submit(productshot.CLEAN_MODEL, productshot.clean_payload(shot["source_url"]))
+            job = {"phase": "clean", "status_url": sub["status_url"], "response_url": sub["response_url"]}
+            _save_shot_job(ctx, handle, job)
+        if job["phase"] == "clean":
+            if not _fal_done(ctx, job["status_url"]):
+                return _shot_waiting(ctx, a, shot, swap)
+            clean_url = ctx.fal.result(job["response_url"])["images"][0]["url"]
+            sub = ctx.fal.submit(productshot.MATTE_MODEL, productshot.matte_payload(clean_url))
+            job = {"phase": "matte", "clean_url": clean_url,
+                   "status_url": sub["status_url"], "response_url": sub["response_url"]}
+            _save_shot_job(ctx, handle, job)
+        if not _fal_done(ctx, job["status_url"]):
+            return _shot_waiting(ctx, a, shot, swap)
+        matte = ctx.fal.download(ctx.fal.result(job["response_url"])["images"][0]["url"])
+    except GenerationError as exc:
+        if exc.retryable:
+            release(ctx, a["id"], None, f"product shot: {exc}")
+            return {"status": "provider_retry"}
+        return _fail_shot(ctx, a, handle, "failed", f"provider: {exc}", swap)
+    try:
+        cutout = productshot.crop_to_alpha(matte)
+    except productshot.CutoutError as exc:
+        return _fail_shot(ctx, a, handle, "rejected", str(exc), swap)
+    product = _as_product(a["product"])
+    try:
+        check = ctx.llm.run("shot_check", ShotCheck, (
+            f"Product: {product.title} ({product.eyebrow.lower()}).\nIs this photo clean enough for a TSE ad?"),
+            images=[Image(productshot.on_grey(cutout), "image/png")], ref=f"shot:{handle}")
+    except (LLMError, BudgetExceeded) as exc:
+        release(ctx, a["id"], None, f"product shot check: {exc}")
+        return {"status": "error", "error": str(exc)}
+    usable = (check.verdict == "use" and check.is_cartridge and check.looks_real and not check.packaging_visible
+              and not check.text_or_logo_visible and not check.damaged_or_dirty)
+    key, _ = ctx.storage.put(f"products/{handle}", cutout, "png")
+    ctx.db.execute(
+        """UPDATE product_shots SET status = %s, asset = %s, reason = %s, job = job || %s, updated_at = now()
+           WHERE handle = %s""",
+        ("ready" if usable else "rejected", key, "; ".join(check.issues)[:500] or None,
+         Jsonb({"check": check.model_dump()}), handle))
+    if not usable:
+        ctx.log("shots", "warn", f"product photo for {handle} rejected: {'; '.join(check.issues)[:200]}",
+                {"handle": handle, "asset": key})
+        return _unusable(ctx, a, "; ".join(check.issues) or "photo check failed", swap)
+    ctx.log("shots", "info", f"product shot ready for {handle}", {"handle": handle, "asset": key})
+    release(ctx, a["id"])
+    return {"status": "shot_ready", "handle": handle, "asset": key}
+
+
+def _fal_done(ctx: Ctx, status_url: str) -> bool:
+    deadline = time.monotonic() + ctx.poll_seconds
+    while True:
+        if ctx.fal.status(status_url) == "COMPLETED":
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(ctx.poll_interval)
+
+
+def _save_shot_job(ctx: Ctx, handle: str, job: dict) -> None:
+    ctx.db.execute("UPDATE product_shots SET job = %s, updated_at = now() WHERE handle = %s", (Jsonb(job), handle))
+
+
+def _shot_waiting(ctx: Ctx, a: dict, shot: dict, swap: bool = True) -> dict:
+    aged = ctx.db.one("SELECT now() - created_at > %s AS old FROM product_shots WHERE handle = %s",
+                      (JOB_TIMEOUT, shot["handle"]))["old"]
+    if aged:
+        return _fail_shot(ctx, a, shot["handle"], "failed", "timed out", swap)
+    release(ctx, a["id"])
+    return {"status": "waiting"}
+
+
+def _fail_shot(ctx: Ctx, a: dict, handle: str, status: str, reason: str, swap: bool = True) -> dict:
+    with ctx.db.tx() as conn:
+        row = conn.execute("""UPDATE product_shots SET status = %s, reason = %s, updated_at = now()
+                              WHERE handle = %s RETURNING job""", (status, reason[:500], handle)).fetchone()
+        if status == "failed" and (row["job"] or {}).get("phase") in (None, "clean"):
+            # fal bills nothing for a request that never produced an image.
+            release_visual(conn, assignment_id=a["id"], job_ref=f"shot:{handle}", provider="fal",
+                           model=productshot.CLEAN_MODEL, amount=productshot.CLEAN_COST_USD, reason=reason[:200])
+            conn.execute("UPDATE product_shots SET cost_usd = 0 WHERE handle = %s", (handle,))
+    ctx.log("shots", "warn", f"product shot for {handle} {status}: {reason[:200]}", {"handle": handle})
+    return _unusable(ctx, a, reason, swap)
+
+
+def _swap_product(ctx: Ctx, a: dict, reason: str) -> dict:
+    """Give a spotlight whose product has no usable photo another product.
+    Only `new` assignments get here, so no copy has been written yet."""
+    old = a["product"]["handle"]
+    rng = random.Random(f"swap:{a['id']}:{old}")
+    picks = _pick_products(ctx, 1, rng, ctx.now()) if ctx.catalogue is not None else []
+    if not picks:
+        ctx.log("shots", "alert", f"assignment {a['id']}: no product with a clean photo left ({reason[:120]})",
+                {"assignment_id": a["id"]})
+        release(ctx, a["id"], "failed", f"no product with a clean photo: {reason[:200]}")
+        return {"status": "failed", "assignment_id": a["id"]}
+    p = picks[0]
+    camp = ctx.db.one("SELECT proposition FROM campaigns WHERE id = %s", (a["campaign_id"],))
+    angle = (f"Who buys the {p.display_title} and why now; show it as proof of this week's "
+             f"proposition: {camp['proposition']}")
+    ctx.db.execute("UPDATE assignments SET product = %s, angle = %s, updated_at = now() WHERE id = %s",
+                   (Jsonb({**p.as_dict(), "fetched_at": ctx.now().isoformat()}), angle, a["id"]))
+    release(ctx, a["id"], None, f"swapped {old}: {reason[:200]}")
+    ctx.log("shots", "info", f"assignment {a['id']}: {old} has no clean photo; spotlighting {p.handle} instead",
+            {"assignment_id": a["id"], "from": old, "to": p.handle, "reason": reason[:200]})
+    return {"status": "product_swapped", "assignment_id": a["id"], "from": old, "to": p.handle}
+
+
+# =============================================================================
 # Creative development: copywriter → creative director → copy QC
 # =============================================================================
 
 def develop(ctx: Ctx) -> dict:
     settings = ctx.db.settings()
     # A topical post waits until its story can be chosen fresh.
-    a = claim(ctx, ("new", "developing"), "AND (topical IS NULL OR topical <> '{}'::jsonb OR slot_at <= %s)",
+    # A spotlight is developed only once its product photo is ready (see prepare_shots).
+    a = claim(ctx, ("new", "developing"), "AND (topical IS NULL OR topical <> '{}'::jsonb OR slot_at <= %s) "
+              "AND (product IS NULL OR EXISTS (SELECT 1 FROM product_shots s "
+              "WHERE s.handle = assignments.product->>'handle' AND s.status = 'ready'))",
               (ctx.now() + timedelta(hours=int(settings["topical_lead_hours"])),))
     if not a:
         return {"status": "idle"}
@@ -688,9 +889,13 @@ def _art_direct(ctx: Ctx, a: dict, attempt: int) -> dict:
         brief.model = ctx.db.setting("image_model")
     if a.get("product"):
         brief.layout = "spotlight"  # the product name and price are the hero
+        brief.text_zone = "top"  # the real product stands on the surface in the bottom third
     prompt = brief.prompt.strip()
-    if a.get("product") and "no cartridges" not in prompt.lower():
-        prompt += " No cartridges, toner, ink bottles, packaging, boxes or printers in the frame."
+    if a.get("product"):
+        prompt += (" The bottom third of the frame is a clear, level, empty surface in soft side light,"
+                   " with nothing standing on it in the middle.")
+        if "no cartridges" not in prompt.lower():
+            prompt += " No cartridges, toner, ink bottles, packaging, boxes or printers in the frame."
     if "no text" not in prompt.lower():
         prompt += " No text, letters, numbers, labels, logos or watermarks anywhere in the image."
     hashtags = " ".join(h if h.startswith("#") else f"#{h}" for h in data.get("hashtags", [])[:2])
@@ -827,14 +1032,17 @@ def _fail_job(ctx: Ctx, a: dict, cr: dict, job: dict, error: str) -> str:
     return "generation_failed"
 
 
-def render_creative(plate: bytes, a: dict, concept: dict, brief: dict, preferred: str):
+def render_creative(plate: bytes, a: dict, concept: dict, brief: dict, preferred: str,
+                    product_image: bytes | None = None):
     """Render one creative. Spotlights take name and price from the assignment's
-    store data; other ads fall back to safer layouts if the type won't fit."""
+    store data and show the real product; other ads fall back to safer layouts
+    if the type won't fit."""
     common = dict(support_line=concept["support_line"] or "", text_zone=brief.get("text_zone", "bottom"),
                   tone=brief.get("tone", "dark"), accent=brief.get("accent", "none"))
     if a.get("product"):
         p = _as_product(a["product"])
-        return render(plate, layout="spotlight", headline=p.headline, eyebrow=p.eyebrow, price=p.price_label, **common)
+        return render(plate, layout="spotlight", headline=p.headline, eyebrow=p.eyebrow, price=p.price_label,
+                      product_image=product_image, **common)
     last: RenderError | None = None
     for layout in [preferred] + [x for x in ("editorial", "poster") if x != preferred]:
         try:
@@ -844,12 +1052,98 @@ def render_creative(plate: bytes, a: dict, concept: dict, brief: dict, preferred
     raise last  # type: ignore[misc]
 
 
+def product_image(ctx: Ctx, handle: str) -> bytes | None:
+    """The product's clean cut-out, or None if it has none (yet)."""
+    shot = ctx.db.one("SELECT asset FROM product_shots WHERE handle = %s AND status = 'ready'", (handle,))
+    return ctx.storage.read(shot["asset"]) if shot else None
+
+
+def retrofit_spotlights(ctx: Ctx) -> list[dict]:
+    """Put the real product into spotlights made before product shots existed,
+    keeping their plate, layout and copy: prepare the product's shot, re-render
+    with it, and send the new image through vision QC again. An ad whose
+    product photo is unusable, or that fails QC with the product in it, is
+    remade from scratch. A reviewer's approval of the old image is withdrawn."""
+    out = []
+    rows = ctx.db.query(
+        """SELECT c.*, a.slot_at FROM creatives c JOIN assignments a ON a.id = c.assignment_id
+           WHERE a.product IS NOT NULL AND a.slot_at > %s AND a.status IN ('produced', 'approved')
+             AND c.status IN ('rendered', 'approved') AND c.final_asset IS NOT NULL
+             AND NOT (c.art_brief->'render'->'boxes' ? 'product')
+           ORDER BY a.slot_at""", (ctx.now(),))
+    for cr in rows:
+        a = ctx.db.one("SELECT * FROM assignments WHERE id = %s", (cr["assignment_id"],))
+        shot = _prepare_shot(ctx, a, swap=False)
+        if shot["status"] == "unusable":
+            out.append({**_remake(ctx, a, cr, f"product photo unusable: {shot['reason'][:150]}"),
+                        "slot_at": str(a["slot_at"])})
+            continue
+        if shot["status"] != "shot_ready":
+            out.append({"creative_id": cr["id"], "slot_at": str(a["slot_at"]), "status": shot["status"],
+                        "note": "product shot not ready yet; run again"})
+            continue
+        concept = ctx.db.one("SELECT * FROM concepts WHERE id = %s", (cr["concept_id"],))
+        try:
+            r = render_creative(ctx.storage.read(cr["raw_asset"]), a, concept, cr["art_brief"], cr["layout"],
+                                product_image(ctx, a["product"]["handle"]))
+        except RenderError as exc:
+            out.append({**_remake(ctx, a, cr, f"no room for the product: {exc}"), "slot_at": str(a["slot_at"])})
+            continue
+        qc = QCResult()
+        check_asset(r.jpeg, None, r.meta(), qc)
+        try:
+            passed, vision = vision_review(ctx, a, {**cr, "final_asset": None}, concept, r.jpeg, ctx.db.settings())
+        except LLMError as exc:
+            out.append({"creative_id": cr["id"], "slot_at": str(a["slot_at"]), "status": "error", "error": str(exc)})
+            continue
+        if not (qc.passed and passed):
+            why = vision.summary if not passed else str([f.detail for f in qc.findings])
+            out.append({**_remake(ctx, a, cr, f"failed QC with the product in it: {why[:200]}"),
+                        "slot_at": str(a["slot_at"])})
+            continue
+        key, digest = ctx.storage.put(f"final/a{a['id']}-c{cr['id']}", r.jpeg, "jpg")
+        ctx.db.execute(
+            """UPDATE creatives SET final_asset = %s, final_sha256 = %s, art_brief = art_brief || %s,
+                   human_approval = NULL, updated_at = now() WHERE id = %s""",
+            (key, digest, Jsonb({"render": r.meta()}), cr["id"]))
+        ctx.log("produce", "info", f"creative {cr['id']}: real product added ({a['product']['handle']})",
+                {"asset": key, "vision": vision.score})
+        out.append({"creative_id": cr["id"], "slot_at": str(a["slot_at"]), "status": "product_added",
+                    "product": a["product"]["handle"], "vision": vision.score, "asset": ctx.storage.url(key)})
+    return out
+
+
+def _remake(ctx: Ctx, a: dict, cr: dict, reason: str) -> dict:
+    """Retire this ad and send its slot back to the start (shot, copy, image)."""
+    with ctx.db.tx() as conn:
+        conn.execute("UPDATE creatives SET status = 'rejected', last_error = %s WHERE id = %s", (reason, cr["id"]))
+        conn.execute("UPDATE concepts SET status = 'rejected', rejection = %s WHERE assignment_id = %s "
+                     "AND status <> 'rejected'", (reason, a["id"]))
+        conn.execute("UPDATE schedule SET creative_id = NULL, status = 'open', updated_at = now() "
+                     "WHERE creative_id = %s AND status = 'filled'", (cr["id"],))
+        conn.execute("UPDATE assignments SET status = 'new', attempts = 0, last_error = %s, locked_by = NULL, "
+                     "locked_at = NULL, updated_at = now() WHERE id = %s", (reason, a["id"]))
+    ctx.log("produce", "warn", f"creative {cr['id']} will be remade: {reason}", {"assignment_id": a["id"]})
+    return {"creative_id": cr["id"], "status": "remade", "reason": reason}
+
+
 def _render(ctx: Ctx, a: dict, cr: dict) -> dict:
     concept = ctx.db.one("SELECT * FROM concepts WHERE id = %s", (cr["concept_id"],))
     brief = cr["art_brief"]
     plate = ctx.storage.read(cr["raw_asset"])
+    product_img = None
+    if a.get("product"):
+        product_img = product_image(ctx, a["product"]["handle"])
+        if product_img is None:
+            # Made before product shots existed: start again so it gets one.
+            ctx.db.execute("UPDATE creatives SET status = 'rejected', last_error = %s WHERE id = %s",
+                           ("no product shot", cr["id"]))
+            ctx.db.execute("UPDATE concepts SET status = 'rejected', rejection = %s WHERE assignment_id = %s "
+                           "AND status <> 'rejected'", ("remade with the real product", a["id"]))
+            release(ctx, a["id"], "new", "waiting for a product shot")
+            return {"status": "render_failed", "creative_id": cr["id"], "error": "no product shot"}
     try:
-        r = render_creative(plate, a, concept, brief, cr["layout"])
+        r = render_creative(plate, a, concept, brief, cr["layout"], product_img)
     except RenderError as exc:
         last_error = str(exc)
         ctx.db.execute("UPDATE creatives SET status = 'rejected', last_error = %s WHERE id = %s", (last_error, cr["id"]))
@@ -935,11 +1229,15 @@ def vision_review(ctx: Ctx, a: dict, cr: dict, concept: dict, jpeg: bytes, setti
         f"Intended headline: {product.headline if product else concept['headline']}\n"
         f"Intended support line: {concept['support_line'] or '(none)'}\n"
         + (f"Product spotlight: the image must also show the line '{product.eyebrow}' and the "
-           f"price '{product.price_label}' exactly, and no product, packaging or printer.\n" if product else "")
+           f"price '{product.price_label}' exactly.\n" if product else "")
         + (f"Concept: {concept['idea']}\nVisual intent: {concept['visual']}\n" if not product else
-           "The photograph is deliberately a plain, text-free backdrop. Do not judge it against any concept "
-           "or for illustrating the idea; the type carries the ad. Judge only: stray or gibberish text, "
-           "artifacts, any product, packaging or printer in frame, type legibility and overall taste.\n")
+           "The bottom third shows the real product: a cut-out of TSE's own product photo, set onto a "
+           "generated backdrop by our renderer. That is intended; do not flag it as a composite for that "
+           "reason alone. Judge: the product is clearly visible, whole and sits believably on the surface "
+           "(scale, shadow, not floating, not clipped); there is NO box or packaging and NO brand name, "
+           "supplier name, label or logo on or near the product (any such text is a blocker: TSE is the "
+           "only brand allowed in the ad); no second or generated cartridge, printer or packaging in the "
+           "backdrop; stray or gibberish text; artifacts; type legibility; overall taste.\n")
         + f"Facebook caption:\n{cr['caption_facebook']}\n"), images=[Image(jpeg, "image/jpeg")],
         ref=f"assignment:{a['id']}:qc:{cr['attempt']}")
     blockers = [i for i in vision.issues if i.severity in ("blocker", "major")]
@@ -986,7 +1284,8 @@ def cycle(ctx: Ctx, max_steps: int = 8, time_budget_s: float = 420) -> dict:
         if i and time.monotonic() - started > time_budget_s:
             break
         did = False
-        for name, fn in (("qc", quality_control), ("collect", collect), ("produce", produce), ("develop", develop)):
+        for name, fn in (("qc", quality_control), ("collect", collect), ("produce", produce),
+                         ("shots", prepare_shots), ("develop", develop)):
             if name in waiting:
                 continue
             out = fn(ctx)

@@ -27,6 +27,7 @@ class Product:
     cartridge_type: str  # laser | inkjet | ink (as the store records it)
     compatible: bool
     price_zar: float  # exact, incl. cents; never rounded for display or comparison
+    image_url: str = ""  # the store's product photo (supplier stock; cleaned before any ad uses it)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -81,7 +82,7 @@ class Catalogue:
 
     def _params(self, **extra) -> dict:
         return {"region_id": self._region(),
-                "fields": "title,handle,metadata,variants.sku,*variants.calculated_price", **extra}
+                "fields": "title,handle,thumbnail,metadata,variants.sku,*variants.calculated_price", **extra}
 
     @staticmethod
     def _product(p: dict) -> Product | None:
@@ -95,7 +96,7 @@ class Catalogue:
             return None
         return Product(handle=p["handle"], title=p["title"].strip(), sku=v["sku"], brand=meta.get("brand") or "",
                        cartridge_type=meta.get("cartridge_type") or "", compatible=bool(meta.get("compatible")),
-                       price_zar=round(float(price), 2))
+                       price_zar=round(float(price), 2), image_url=p.get("thumbnail") or "")
 
     def all(self) -> list[Product]:
         out: list[Product] = []

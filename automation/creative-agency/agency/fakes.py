@@ -159,6 +159,11 @@ class FakeLLM:
                             stray_text_in_artwork=False, issues=[], score=8.0, verdict="approve",
                             summary="[fixture] no issues")
 
+    def _shot_check(self, user, images):
+        from .schemas import ShotCheck
+        return ShotCheck(is_cartridge=True, packaging_visible=False, text_or_logo_visible=False,
+                         damaged_or_dirty=False, looks_real=True, issues=[], verdict="use")
+
     def _analyst(self, user, images):
         return PerformanceReport(headline_summary="[fixture] report", best=[], worst=[],
                                  learnings=[Learning(observation="fixture", evidence="fixture", recommendation="fixture")],
@@ -183,6 +188,22 @@ def synthetic_plate(seed: int) -> bytes:
     return out.getvalue()
 
 
+def synthetic_matte() -> bytes:
+    """What background removal returns: a dark cartridge-like block on transparency."""
+    img = PILImage.new("RGBA", (1200, 896), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((180, 300, 1020, 640), radius=18, fill=(22, 22, 24, 255))
+    d.rectangle((180, 300, 1020, 340), fill=(48, 48, 50, 255))
+    d.rectangle((520, 600, 680, 680), fill=(230, 110, 30, 255))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def is_matte_model(model: str) -> bool:
+    return "birefnet" in model
+
+
 class FakeFal:
     """In-process fal stand-in: jobs complete after `ready_after` status polls."""
 
@@ -197,7 +218,7 @@ class FakeFal:
         if self.fail_submit:
             raise GenerationError("fake: model rejected input", retryable=False)
         rid = uuid.uuid4().hex
-        self.jobs[rid] = {"polls": 0, "seed": len(self.jobs) + 1}
+        self.jobs[rid] = {"polls": 0, "seed": len(self.jobs) + 1, "model": model}
         self.submitted.append((model, payload))
         return {"request_id": rid, "status_url": f"fake://{rid}/status", "response_url": f"fake://{rid}"}
 
@@ -215,16 +236,24 @@ class FakeFal:
 
     def download(self, url):
         rid = url.split("/")[2]
+        if is_matte_model(self.jobs[rid]["model"]):
+            return synthetic_matte()
         return synthetic_plate(self.jobs[rid]["seed"])
 
 
 FIXTURE_PRODUCTS = [
-    Product("brother-tn-277", "Brother TN 277", "BRO-TN277-C", "Brother", "laser", True, 450),
-    Product("canon-054", "Canon 054", "CAN-054-K", "Canon", "laser", True, 350),
-    Product("hp-106a", "HP 106A", "HP-106A-K", "HP", "laser", True, 299),
-    Product("epson-664", "Epson 664", "EPS-664-K", "Epson", "inkjet", True, 120),
-    Product("kyocera-tk-3060", "Kyocera TK-3060", "KYO-TK3060-K", "Kyocera", "laser", True, 1450),
-    Product("hp-original-85a", "HP 85A Original", "HP-85A-O", "HP", "laser", False, 1600),
+    Product("brother-tn-277", "Brother TN 277", "BRO-TN277-C", "Brother", "laser", True, 450,
+            image_url="https://images.example/brother-tn-277.jpg"),
+    Product("canon-054", "Canon 054", "CAN-054-K", "Canon", "laser", True, 350,
+            image_url="https://images.example/canon-054.jpg"),
+    Product("hp-106a", "HP 106A", "HP-106A-K", "HP", "laser", True, 299,
+            image_url="https://images.example/hp-106a.jpg"),
+    Product("epson-664", "Epson 664", "EPS-664-K", "Epson", "inkjet", True, 120,
+            image_url="https://images.example/epson-664.jpg"),
+    Product("kyocera-tk-3060", "Kyocera TK-3060", "KYO-TK3060-K", "Kyocera", "laser", True, 1450,
+            image_url="https://images.example/kyocera-tk-3060.jpg"),
+    Product("hp-original-85a", "HP 85A Original", "HP-85A-O", "HP", "laser", False, 1600,
+            image_url="https://images.example/hp-original-85a.jpg"),
 ]
 
 

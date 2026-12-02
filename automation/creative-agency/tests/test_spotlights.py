@@ -35,7 +35,8 @@ def spotlight_positions(db) -> list[int]:
 def big_store() -> FakeCatalogue:
     from agency.catalogue import Product
     brands = ["Brother", "Canon", "HP", "Epson", "Kyocera", "Samsung"]
-    return FakeCatalogue([Product(f"p-{i}", f"{brands[i % 6]} X{i}", f"SKU-{i}", brands[i % 6], "laser", True, 200 + i)
+    return FakeCatalogue([Product(f"p-{i}", f"{brands[i % 6]} X{i}", f"SKU-{i}", brands[i % 6], "laser", True, 200 + i,
+                                  image_url=f"https://images.example/p-{i}.jpg")
                           for i in range(40)])
 
 
@@ -101,7 +102,9 @@ def test_spotlight_end_to_end(make_ctx, db, monday):
     assert cr["layout"] == "spotlight" and "price" in meta["boxes"] and meta["contrast"]["price"] >= 4.5
     assert f"/products/{p['handle']}?" in cr["link_url"]
     assert "R" + str(p["price_zar"]) not in cr["caption_facebook"] + cr["caption_instagram"]
-    assert "No cartridges" in cr["image_prompt"]
+    assert "No cartridges" in cr["image_prompt"]  # the model never draws one; the real one is placed
+    assert "product" in meta["boxes"]  # the real cartridge is in the ad
+    assert cr["art_brief"]["text_zone"] == "top"
 
 
 def test_price_in_caption_is_rejected(make_ctx, db, monday):
@@ -116,6 +119,8 @@ def test_price_in_caption_is_rejected(make_ctx, db, monday):
 
     ctx = make_ctx(llm=FakeLLM(db, script={"copywriter": copywriter}), catalogue=FakeCatalogue())
     pipeline.ensure_planned(ctx)
+    while pipeline.prepare_shots(ctx)["status"] != "idle":
+        pass
     for _ in range(4):
         pipeline.develop(ctx)
     spot = db.one("SELECT id FROM assignments WHERE product IS NOT NULL ORDER BY slot_at LIMIT 1")
