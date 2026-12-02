@@ -58,18 +58,21 @@ def creative_visual_spend(conn: psycopg.Connection, assignment_id: int, concept_
 
 
 def reserve_visual(conn: psycopg.Connection, *, settings: dict, assignment_id: int, job_ref: str,
-                   provider: str, model: str, amount: float, concept_id: int | None = None) -> None:
-    """Reserve `amount` or raise BudgetExceeded. Call inside a transaction."""
+                   provider: str, model: str, amount: float, concept_id: int | None = None,
+                   per_post: bool = True) -> None:
+    """Reserve `amount` or raise BudgetExceeded. Call inside a transaction.
+    per_post=False for spend that belongs to a product rather than one ad
+    (cleaning its photo once): only the monthly cap applies."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('agency-budget-visual'))")
     amount_d = Decimal(str(amount))
     monthly = Decimal(str(settings["visual_budget_monthly_usd"]))
-    per_post = Decimal(str(settings["visual_budget_per_post_usd"]))
+    per_post_cap = Decimal(str(settings["visual_budget_per_post_usd"]))
     spent = month_spend(conn, "visual")
     if spent + amount_d > monthly:
         raise BudgetExceeded(f"monthly visual budget: spent/reserved ${spent:.2f} + ${amount_d:.3f} > ${monthly:.2f}")
-    post_spent = creative_visual_spend(conn, assignment_id, concept_id)
-    if post_spent + amount_d > per_post:
-        raise BudgetExceeded(f"per-post visual budget: ${post_spent:.3f} + ${amount_d:.3f} > ${per_post:.2f}", scope="post")
+    post_spent = creative_visual_spend(conn, assignment_id, concept_id) if per_post else Decimal(0)
+    if per_post and post_spent + amount_d > per_post_cap:
+        raise BudgetExceeded(f"per-post visual budget: ${post_spent:.3f} + ${amount_d:.3f} > ${per_post_cap:.2f}", scope="post")
     conn.execute(
         """INSERT INTO spend_ledger (category, provider, model, amount_usd, kind, ref)
            VALUES ('visual', %s, %s, %s, 'reservation', %s)""",

@@ -467,7 +467,8 @@ def _prepare_shot(ctx: Ctx, a: dict, swap: bool = True) -> dict:
         try:
             with ctx.db.tx() as conn:
                 reserve_visual(conn, settings=ctx.db.settings(), assignment_id=a["id"], job_ref=f"shot:{handle}",
-                               provider="fal", model=productshot.CLEAN_MODEL, amount=productshot.CLEAN_COST_USD)
+                               provider="fal", model=productshot.CLEAN_MODEL, amount=productshot.CLEAN_COST_USD,
+                               per_post=False)
                 shot = conn.execute(
                     """INSERT INTO product_shots (handle, source_url, status, job, cost_usd)
                        VALUES (%s, %s, 'pending', '{}'::jsonb, %s) RETURNING *""",
@@ -836,6 +837,12 @@ def collect(ctx: Ctx) -> dict:
                 release(ctx, a["id"], "in_production", None if outcome == "waiting" else outcome)
                 return {"status": outcome, "creative_id": cr["id"]}
             cr = ctx.db.one("SELECT * FROM creatives WHERE id = %s", (cr["id"],))
+        if a.get("product") and not _composited(cr):
+            outcome = _composite(ctx, a, cr)
+            if outcome != "composited":
+                release(ctx, a["id"], "in_production", None if outcome == "waiting" else outcome)
+                return {"status": outcome, "creative_id": cr["id"]}
+            cr = ctx.db.one("SELECT * FROM creatives WHERE id = %s", (cr["id"],))
         return _render(ctx, a, cr)
     except Exception as exc:
         release(ctx, a["id"], None, f"unexpected: {exc}")
@@ -1057,6 +1064,8 @@ def render_creative(plate: bytes, a: dict, concept: dict, brief: dict, preferred
                   tone=brief.get("tone", "dark"), accent=brief.get("accent", "none"))
     if a.get("product"):
         p = _as_product(a["product"])
+        if (brief.get("composite") or {}).get("done"):
+            product_image = None  # already in the photograph
         return render(plate, layout="spotlight", headline=p.headline, eyebrow=p.eyebrow, price=p.price_label,
                       product_image=product_image, **common)
     last: RenderError | None = None
@@ -1066,6 +1075,60 @@ def render_creative(plate: bytes, a: dict, concept: dict, brief: dict, preferred
         except RenderError as exc:
             last = exc
     raise last  # type: ignore[misc]
+
+
+def _composited(cr: dict) -> bool:
+    return bool((cr["art_brief"].get("composite") or {}).get("done"))
+
+
+def _composite(ctx: Ctx, a: dict, cr: dict) -> str:
+    """Have the image model put the real product into the plate: it matches
+    perspective, light and contact far better than pasting a flat cut-out.
+    The composited photograph becomes the creative's raw asset; the original
+    plate is kept in art_brief.composite.plate."""
+    handle = a["product"]["handle"]
+    cutout = product_image(ctx, handle)
+    if cutout is None:
+        return "no_product_shot"
+    job = dict(cr["art_brief"].get("composite") or {})
+    ref = f"composite:{cr['id']}"
+    try:
+        if not job.get("status_url"):
+            if ctx.fal is None:
+                return "no_provider"
+            try:
+                with ctx.db.tx() as conn:
+                    reserve_visual(conn, settings=ctx.db.settings(), assignment_id=a["id"], job_ref=ref,
+                                   provider="fal", model=productshot.CLEAN_MODEL,
+                                   amount=productshot.COMPOSITE_COST_USD, per_post=False)
+            except BudgetExceeded as exc:
+                ctx.log("produce", "warn", f"composite for creative {cr['id']} blocked: {exc}")
+                return "budget_blocked"
+            plate = ctx.storage.read(cr["raw_asset"])
+            sub = ctx.fal.submit(productshot.CLEAN_MODEL,
+                                 productshot.composite_payload(plate, cutout, cr["art_brief"].get("text_zone", "top")))
+            job = {"status_url": sub["status_url"], "response_url": sub["response_url"], "plate": cr["raw_asset"]}
+            ctx.db.execute("UPDATE creatives SET art_brief = art_brief || %s WHERE id = %s",
+                           (Jsonb({"composite": job}), cr["id"]))
+        if not _fal_done(ctx, job["status_url"]):
+            return "waiting"
+        image = ctx.fal.download(ctx.fal.result(job["response_url"])["images"][0]["url"])
+    except GenerationError as exc:
+        if exc.retryable:
+            _provider_alert(ctx, exc)
+            return "provider_retry"
+        with ctx.db.tx() as conn:
+            release_visual(conn, assignment_id=a["id"], job_ref=ref, provider="fal", model=productshot.CLEAN_MODEL,
+                           amount=productshot.COMPOSITE_COST_USD, reason=str(exc)[:200])
+            conn.execute("UPDATE creatives SET status = 'failed', last_error = %s WHERE id = %s",
+                         (f"composite: {exc}"[:500], cr["id"]))
+        ctx.log("produce", "error", f"composite for creative {cr['id']} failed: {exc}")
+        return "generation_failed"
+    key, _ = ctx.storage.put(f"plates/a{a['id']}-c{cr['id']}-product", image, "png")
+    ctx.db.execute("UPDATE creatives SET raw_asset = %s, art_brief = art_brief || %s WHERE id = %s",
+                   (key, Jsonb({"composite": {**job, "done": True, "asset": key}}), cr["id"]))
+    ctx.log("produce", "info", f"creative {cr['id']}: product placed into the photograph ({handle})")
+    return "composited"
 
 
 def product_image(ctx: Ctx, handle: str) -> bytes | None:
@@ -1085,7 +1148,7 @@ def retrofit_spotlights(ctx: Ctx) -> list[dict]:
         """SELECT c.*, a.slot_at FROM creatives c JOIN assignments a ON a.id = c.assignment_id
            WHERE a.product IS NOT NULL AND a.slot_at > %s AND a.status IN ('produced', 'approved')
              AND c.status IN ('rendered', 'approved') AND c.final_asset IS NOT NULL
-             AND NOT (c.art_brief->'render'->'boxes' ? 'product')
+             AND coalesce(c.art_brief->'composite'->>'done', 'false') <> 'true'
            ORDER BY a.slot_at""", (ctx.now(),))
     for cr in rows:
         a = ctx.db.one("SELECT * FROM assignments WHERE id = %s", (cr["assignment_id"],))
@@ -1098,10 +1161,20 @@ def retrofit_spotlights(ctx: Ctx) -> list[dict]:
             out.append({"creative_id": cr["id"], "slot_at": str(a["slot_at"]), "status": shot["status"],
                         "note": "product shot not ready yet; run again"})
             continue
+        if not _composited(cr):
+            outcome = _composite(ctx, a, cr)
+            if outcome == "generation_failed":
+                out.append({**_remake(ctx, a, cr, "the product could not be placed into the photo"),
+                            "slot_at": str(a["slot_at"])})
+                continue
+            if outcome != "composited":
+                out.append({"creative_id": cr["id"], "slot_at": str(a["slot_at"]), "status": outcome,
+                            "note": "product not placed yet; run again"})
+                continue
+            cr = ctx.db.one("SELECT c.*, %s AS slot_at FROM creatives c WHERE id = %s", (a["slot_at"], cr["id"]))
         concept = ctx.db.one("SELECT * FROM concepts WHERE id = %s", (cr["concept_id"],))
         try:
-            r = render_creative(ctx.storage.read(cr["raw_asset"]), a, concept, cr["art_brief"], cr["layout"],
-                                product_image(ctx, a["product"]["handle"]))
+            r = render_creative(ctx.storage.read(cr["raw_asset"]), a, concept, cr["art_brief"], cr["layout"])
         except RenderError as exc:
             out.append({**_remake(ctx, a, cr, f"no room for the product: {exc}"), "slot_at": str(a["slot_at"])})
             continue
@@ -1150,7 +1223,7 @@ def _render(ctx: Ctx, a: dict, cr: dict) -> dict:
     product_img = None
     if a.get("product"):
         product_img = product_image(ctx, a["product"]["handle"])
-        if product_img is None:
+        if product_img is None or not _composited(cr):
             # Made before product shots existed: start again so it gets one.
             ctx.db.execute("UPDATE creatives SET status = 'rejected', last_error = %s WHERE id = %s",
                            ("no product shot", cr["id"]))
@@ -1247,8 +1320,8 @@ def vision_review(ctx: Ctx, a: dict, cr: dict, concept: dict, jpeg: bytes, setti
         + (f"Product spotlight: the image must also show the line '{product.eyebrow}' and the "
            f"price '{product.price_label}' exactly.\n" if product else "")
         + (f"Concept: {concept['idea']}\nVisual intent: {concept['visual']}\n" if not product else
-           "The bottom third shows the real product: a cut-out of TSE's own product photo, set onto a "
-           "generated backdrop by our renderer. That is intended; do not flag it as a composite for that "
+           "The photograph shows the real product, placed into a generated scene by an image model from "
+           "TSE's own (cleaned) product photo. That is intended; do not flag it as a composite for that "
            "reason alone. Judge: the product is clearly visible, whole and sits believably on the surface "
            "(scale, shadow, not floating, not clipped); there is NO box or packaging and NO brand name, "
            "supplier name, label or logo on or near the product (any such text is a blocker: TSE is the "
