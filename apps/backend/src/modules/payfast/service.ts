@@ -25,6 +25,9 @@ import {
   type WebhookActionResult,
 } from '@medusajs/framework/types'
 import type { PayfastOptions, PayfastSessionData } from './types'
+import { emailConfigured, salesCc, salesEmail, sendEmail } from '../../lib/email'
+import { escapeHtml } from '../../lib/html'
+import { Sentry } from '../../lib/sentry'
 
 // PayFast production IP ranges (validate ITN source in production).
 const PAYFAST_IPS = new Set([
@@ -248,6 +251,66 @@ class PayfastProviderService extends AbstractPaymentProvider<PayfastOptions> {
     }
   }
 
+  /**
+   * Whether Medusa still has a live payment session with this id. `undefined`
+   * when it can't tell (no DB handle, query error) so callers don't alert on
+   * an unknown.
+   */
+  private async sessionExists(sessionId: string): Promise<boolean | undefined> {
+    if (!this.pg_ || !sessionId) return undefined
+    try {
+      const { rows } = await this.pg_.raw(
+        `SELECT 1 FROM payment_session WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+        [sessionId],
+      )
+      return (rows?.length ?? 0) > 0
+    } catch (err: any) {
+      this.logger_?.error(`[payfast] failed to look up payment session: ${err?.message ?? err}`)
+      return undefined
+    }
+  }
+
+  /**
+   * A signature-verified COMPLETE ITN for a session Medusa has dropped: the
+   * buyer paid but no order will exist. Log, report to Bugsink and email the
+   * sales inbox. Fire-and-forget — the ITN response must not wait on email.
+   */
+  private alertOrphanedPayment(sessionId: string, body: Record<string, string>): void {
+    const amount = body.amount_gross ?? body.amount ?? '?'
+    const buyer = [body.name_first, body.name_last].filter(Boolean).join(' ') || 'unknown'
+    const email = body.email_address ?? 'unknown'
+    const pfId = body.pf_payment_id ?? 'unknown'
+    this.logger_?.error(
+      `[payfast] PAID BUT NO ORDER: verified COMPLETE ITN for unknown session ${sessionId} ` +
+        `(pf_payment_id ${pfId}, R${amount}, ${buyer} <${email}>) — place this order by hand`,
+    )
+    Sentry.captureMessage(`PayFast payment for unknown session ${sessionId} — no order created`, {
+      level: 'error',
+      extra: { sessionId, pfPaymentId: pfId, amount },
+    })
+    if (!emailConfigured()) return
+    const rows: Array<[string, string]> = [
+      ['Amount', `R${amount}`],
+      ['Buyer', buyer],
+      ['Email', email],
+      ['PayFast payment id', pfId],
+      ['Session id (m_payment_id)', sessionId],
+    ]
+    sendEmail({
+      to: salesEmail(),
+      cc: salesCc(),
+      subject: `PayFast payment received but no order created (R${amount}, ${buyer})`,
+      html:
+        `<p>PayFast confirmed a payment, but the website could not turn it into an order. ` +
+        `The customer has paid: please check the payment in the PayFast dashboard and place the order by hand.</p>` +
+        `<table>${rows
+          .map(([k, v]) => `<tr><td><strong>${escapeHtml(k)}</strong></td><td>${escapeHtml(v)}</td></tr>`)
+          .join('')}</table>`,
+    }).catch((err: any) => {
+      this.logger_?.error(`[payfast] failed to send orphaned-payment alert: ${err?.message ?? err}`)
+    })
+  }
+
   // PayFast settles immediately on COMPLETE, so capture is a no-op success.
   async capturePayment(input: CapturePaymentInput): Promise<CapturePaymentOutput> {
     return { data: { ...(input.data ?? {}), status: 'captured' } }
@@ -321,6 +384,12 @@ class PayfastProviderService extends AbstractPaymentProvider<PayfastOptions> {
       // Record the verified outcome BEFORE returning, so the authorize step that
       // Medusa runs next (and any racing storefront cart-complete) sees it.
       await this.markStatus(sessionId, 'captured', grossAmount)
+      // #611: if Medusa no longer has this session (a later initiate replaced
+      // it), no order will be created even though the buyer has paid. Raise it
+      // loudly — the money is in, so a person has to place the order by hand.
+      if ((await this.sessionExists(sessionId)) === false) {
+        this.alertOrphanedPayment(sessionId, body)
+      }
       // PayFast settles immediately on COMPLETE — the money is already taken. Use
       // the `captured` action so Medusa's process-payment workflow runs its
       // autocapture path (authorize → capture) in addition to completing the
