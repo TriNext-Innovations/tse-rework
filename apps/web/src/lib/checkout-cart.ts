@@ -434,10 +434,30 @@ const PAYFAST_PROVIDER_ID = 'pp_payfast_payfast'
 
 export type PayfastRedirect = { url: string; params: Record<string, string> }
 
+// One in-flight PayFast initiation per cart. Every POST to /payment-sessions
+// replaces (hard-deletes) the collection's previous session, so two concurrent
+// calls — a double-click on "Pay" — send the buyer to PayFast with a session id
+// Medusa then deletes. The ITN for that payment finds no session and the order
+// is never created (#611). Concurrent callers share the first call's promise.
+const payfastInFlight = new Map<string, Promise<PayfastRedirect>>()
+
 // Create a payment collection for the cart, initialise the PayFast session
 // (Medusa calls the provider's initiatePayment, which signs the redirect
 // params), and return them for the browser to POST to PayFast.
-export async function initPayfastSession(
+export function initPayfastSession(
+  cartId: string,
+  contact?: { email?: string | null; name?: string | null },
+): Promise<PayfastRedirect> {
+  const pending = payfastInFlight.get(cartId)
+  if (pending) return pending
+  const run = createPayfastSession(cartId, contact).finally(() => {
+    payfastInFlight.delete(cartId)
+  })
+  payfastInFlight.set(cartId, run)
+  return run
+}
+
+async function createPayfastSession(
   cartId: string,
   contact?: { email?: string | null; name?: string | null },
 ): Promise<PayfastRedirect> {

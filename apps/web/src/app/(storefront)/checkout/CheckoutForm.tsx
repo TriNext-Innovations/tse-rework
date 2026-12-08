@@ -272,21 +272,40 @@ export default function CheckoutForm() {
     form.submit()
   }
 
+  // Synchronous guard: `payfastLoading` only disables the button after a
+  // re-render, so a fast double-click would otherwise start two sessions (#611).
+  const payfastBusyRef = useRef(false)
+  // Coming Back from PayFast can restore this page from the back/forward cache
+  // with the button still disabled — release it so the buyer can retry.
+  useEffect(() => {
+    function onPageShow(e: PageTransitionEvent) {
+      if (!e.persisted) return
+      payfastBusyRef.current = false
+      setPayfastLoading(false)
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [])
+
   async function handlePayFast() {
+    if (payfastBusyRef.current) return
     if (!cartId) {
       setPayfastError('Your delivery selection expired. Please reselect a delivery option.')
       return
     }
+    payfastBusyRef.current = true
     setPayfastError('')
     setPayfastLoading(true)
     try {
       // Medusa payment provider signs the redirect params. Keep the cart_id so
       // /checkout/confirmed can complete the cart → order.
       const { url, params } = await initPayfastSession(cartId, { email: contact.email, name: contact.name })
+      // Stay disabled: the browser is leaving for PayFast, and a second click
+      // now would replace the session the buyer is about to pay against.
       submitToPayfast(url, params)
     } catch (err: any) {
       setPayfastError(err?.message ?? 'Network error — please try again.')
-    } finally {
+      payfastBusyRef.current = false
       setPayfastLoading(false)
     }
   }
