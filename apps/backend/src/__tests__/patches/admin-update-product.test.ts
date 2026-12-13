@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 // not expose validators, so resolve the file directly.
 import { createRequire } from 'node:module'
 
-const require = createRequire(import.meta.url)
+const require = createRequire(__filename)
 const medusaRoot = require.resolve('@medusajs/medusa/package.json').replace(/package\.json$/, '')
 const { UpdateProduct } = require(`${medusaRoot}dist/api/admin/products/validators.js`)
 
