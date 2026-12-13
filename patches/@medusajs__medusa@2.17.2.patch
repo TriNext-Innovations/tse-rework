@@ -1,3 +1,23 @@
+diff --git a/dist/api/admin/products/validators.js b/dist/api/admin/products/validators.js
+index 357ea13da782aeeffd8456c5fa08f2378be53888..7e0373ef54d86ab6f5d8de564b6ba7849859a74b 100644
+--- a/dist/api/admin/products/validators.js
++++ b/dist/api/admin/products/validators.js
+@@ -207,7 +207,14 @@ exports.UpdateProduct = zod_1.z
+     title: zod_1.z.string().optional(),
+     discountable: (0, common_validators_1.booleanString)().optional(),
+     is_giftcard: (0, common_validators_1.booleanString)().optional(),
+-    options: zod_1.z.any().superRefine((val, ctx) => {
++    /*
++      patched(TSE): without .optional() zod treats `options` as required, so
++      every product update from the Admin (edit, status, organise, metadata)
++      fails with "Field 'options' is required". Upstream added .optional() in a
++      later release (present in 2.23.2, still missing in 2.18.0); drop this
++      hunk when Medusa is upgraded past it.
++    */
++    options: zod_1.z.any().optional().superRefine((val, ctx) => {
+         if (val !== undefined) {
+             ctx.addIssue({
+                 code: zod_1.z.ZodIssueCode.custom,
 diff --git a/dist/api/admin/promotions/utils/rule-attributes-map.js b/dist/api/admin/promotions/utils/rule-attributes-map.js
 index d89c244d1699c7836c3cc73771add56588a09cdb..18eb54128a2b9c89a7253e905cc655ca65e3be13 100644
 --- a/dist/api/admin/promotions/utils/rule-attributes-map.js
