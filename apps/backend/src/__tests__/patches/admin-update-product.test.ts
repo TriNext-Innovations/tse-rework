@@ -1,10 +1,11 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 // UpdateProduct is the schema the Admin route wraps (AdminUpdateProduct adds
 // additional_data). The dist path is what the pnpm patch edits; the export map does
 // not expose validators, so resolve the file directly.
-
-const medusaRoot = require.resolve('@medusajs/medusa/package.json').replace(/package\.json$/, '')
-const { UpdateProduct } = require(`${medusaRoot}dist/api/admin/products/validators.js`)
+const load = createRequire(__filename)
+const medusaRoot = load.resolve('@medusajs/medusa/package.json').replace(/package\.json$/, '')
+const { UpdateProduct } = load(`${medusaRoot}dist/api/admin/products/validators.js`)
 
 // Medusa 2.17.2 shipped `options: z.any().superRefine(...)` without
 // .optional(), so every Admin product save failed with "Field 'options' is
