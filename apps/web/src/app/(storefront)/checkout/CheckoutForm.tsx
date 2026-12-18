@@ -6,6 +6,8 @@ import { useCart } from '@/contexts/CartContext'
 import { useAuth, type CustomerAddress } from '@/contexts/AuthContext'
 import { AddressAutocomplete } from '@/components/AddressAutocomplete'
 import { PromoCodeField } from '@/components/PromoCodeField'
+import { HolidayInlineNotice, HolidayDeliveryDialog } from '@/components/HolidayNotice'
+import { HOLIDAY_NOTICE, isHolidayNoticeActive } from '@/lib/holiday-notice'
 import {
   setCartContact,
   listShippingOptions,
@@ -286,6 +288,15 @@ export default function CheckoutForm() {
     window.addEventListener('pageshow', onPageShow)
     return () => window.removeEventListener('pageshow', onPageShow)
   }, [])
+
+  // Festive season: confirm the delivery date before leaving for PayFast.
+  // The date is checked at click time, so nothing here affects rendering.
+  const [holidayConfirmOpen, setHolidayConfirmOpen] = useState(false)
+
+  function onPayClick() {
+    if (isHolidayNoticeActive()) setHolidayConfirmOpen(true)
+    else handlePayFast()
+  }
 
   async function handlePayFast() {
     if (payfastBusyRef.current) return
@@ -611,6 +622,7 @@ export default function CheckoutForm() {
           {step === 3 && (
             <div>
               <h1 className="font-display font-light text-3xl mb-8">Delivery options</h1>
+              <HolidayInlineNotice className="mb-6" />
               <div className="space-y-3">
                 {options.map((o) => {
                   const isFree = o.amount === 0
@@ -693,6 +705,9 @@ export default function CheckoutForm() {
                 </div>
                 <p className="text-sm">{selectedOption?.name}</p>
                 <p className="text-sm text-[var(--muted)]">{selectedOption && selectedOption.amount === 0 ? 'Free' : `R${(selectedOption?.amount ?? 0).toFixed(0)}`}</p>
+                <p className="holiday-only mt-3 text-sm font-medium text-[var(--ink)]">
+                  <span aria-hidden="true">🎄 </span>Expected delivery: from {HOLIDAY_NOTICE.fulfilmentDate}
+                </p>
               </div>
 
               {/* Payment */}
@@ -700,7 +715,7 @@ export default function CheckoutForm() {
                 <h3 className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--muted)] mb-4">How would you like to pay?</h3>
 
                 <button
-                  onClick={handlePayFast}
+                  onClick={onPayClick}
                   disabled={payfastLoading}
                   className="panel-dark w-full bg-[var(--ink)] text-[var(--paper)] rounded-[16px] p-5 text-left hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60 mb-3 group"
                 >
@@ -737,7 +752,8 @@ export default function CheckoutForm() {
 
         {/* Order summary sidebar */}
         <div className="lg:col-span-2">
-          <div className="bg-[var(--surface)] rounded-[20px] p-6 sticky top-24">
+          <div className="bg-[var(--surface)] rounded-[20px] p-6 sticky top-[calc(6rem+var(--holiday-h))]">
+            <HolidayInlineNotice className="mb-5" />
             <h2 className="font-display font-light text-lg mb-4">
               {count} {count === 1 ? 'item' : 'items'}
             </h2>
@@ -780,6 +796,15 @@ export default function CheckoutForm() {
           </div>
         </div>
       </div>
+
+      <HolidayDeliveryDialog
+        open={holidayConfirmOpen}
+        onOpenChange={setHolidayConfirmOpen}
+        onConfirm={() => {
+          setHolidayConfirmOpen(false)
+          handlePayFast()
+        }}
+      />
 
       {/* Hidden form ref for PayFast submission (unused but kept for fallback) */}
       <form ref={formRef} method="POST" className="hidden" />

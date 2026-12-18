@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils'
 import { CartProvider } from '@/contexts/CartContext'
 import { AuthProvider } from '@/contexts/AuthContext'
 import { CookieBanner } from '@/components/CookieBanner'
+import { HolidayBanner } from '@/components/HolidayNotice'
+import { holidayNoticeScript } from '@/lib/holiday-notice'
 import { Analytics } from '@/components/Analytics'
 import { PageLoading } from '@/components/motion'
 import { siteConfig } from '@/lib/site-config'
@@ -75,8 +77,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: `try{var t=localStorage.getItem('tse_theme');if(t==='dark')document.documentElement.dataset.theme='dark'}catch(e){}`,
           }}
         />
+        {/* Festive notice: stamps data-holiday before paint while the notice is
+            in date, so it switches itself off with no deploy (lib/holiday-notice.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: holidayNoticeScript }} />
       </head>
       <body>
+        <HolidayBanner />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}

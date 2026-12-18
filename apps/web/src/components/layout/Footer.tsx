@@ -1,4 +1,6 @@
 import Link from 'next/link'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import { siteConfig } from '@/lib/site-config'
 import { Logo } from './Logo'
 
@@ -135,7 +137,10 @@ export function Footer() {
                 <li key={h.label}>{h.label} · {h.display}</li>
               ))}
               <li className="text-white/40 text-xs leading-relaxed pt-2">
-                Order before noon for same-day dispatch. Next-day delivery to JHB/PTA on Overnight.
+                <HolidaySwap
+                  normal="Order before noon for same-day dispatch. Next-day delivery to JHB/PTA on Overnight."
+                  holiday={<>Festive season: orders placed now are dispatched from {HOLIDAY_NOTICE.fulfilmentDate}.</>}
+                />
               </li>
             </ul>
           </div>

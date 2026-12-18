@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useCallback, useLayoutEffect, useRef } from 'react'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import Link from 'next/link'
 import Image from 'next/image'
 import { cartridgeTypeLabel } from '@/lib/taxonomy'
@@ -440,10 +442,18 @@ export default function ProductDetail({ product, related, brandCategory, typeCat
               {[
                 { icon: '✓', label: 'Guaranteed to work or your money back' },
                 { icon: '🚚', label: 'Nationwide courier — Overnight option to JHB/PTA' },
-                { icon: '⚡', label: 'Same-day dispatch on orders before noon' },
+                {
+                  icon: '⚡',
+                  label: (
+                    <HolidaySwap
+                      normal="Same-day dispatch on orders before noon"
+                      holiday={<>Festive season: dispatched from {HOLIDAY_NOTICE.fulfilmentDate}</>}
+                    />
+                  ),
+                },
                 { icon: '🔒', label: 'Secure checkout with PayFast' },
               ].map(({ icon, label }) => (
-                <div key={label} className="flex items-start gap-2 text-xs text-[var(--ink-3)]">
+                <div key={icon} className="flex items-start gap-2 text-xs text-[var(--ink-3)]">
                   <span className="mt-0.5">{icon}</span>
                   <span>{label}</span>
                 </div>

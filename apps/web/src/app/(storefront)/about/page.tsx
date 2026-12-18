@@ -1,4 +1,6 @@
 import type { Metadata } from 'next'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import Link from 'next/link'
 import { siteConfig } from '@/lib/site-config'
 import { ORGANIZATION_ID, SITE_URL, organizationRef, websiteRef } from '@/lib/structured-data'
@@ -184,7 +186,11 @@ export default function AboutPage() {
               Offices, schools and print shops buy from us on business pricing —{' '}
               <Link href="/b2b/quote">request a quote</Link> or call{' '}
               <a href={siteConfig.phone.tel}>{siteConfig.phone.display}</a>. If it&apos;s one printer at home
-              that has just run dry, order before noon for same-day dispatch; we deliver countrywide with
+              that has just run dry,{' '}
+              <HolidaySwap
+                normal="order before noon for same-day dispatch;"
+                holiday={<>order now and we&apos;ll dispatch from {HOLIDAY_NOTICE.fulfilmentDate};</>}
+              />{' '}we deliver countrywide with
               The Courier Guy.
             </p>
           </section>

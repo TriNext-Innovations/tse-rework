@@ -1,4 +1,6 @@
 import type { Metadata } from 'next'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import { siteConfig } from '@/lib/site-config'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout'
@@ -63,7 +65,12 @@ export default async function B2BConfirmedPage({
                 <span className="text-xl">🚚</span>
                 <div>
                   <p className="text-sm font-medium">Fast delivery</p>
-                  <p className="text-xs text-[var(--muted)] mt-0.5 leading-relaxed">Overnight orders before noon deliver next business day to JHB &amp; PTA. Economy runs 3–4 business days countrywide.</p>
+                  <p className="text-xs text-[var(--muted)] mt-0.5 leading-relaxed">
+                    <HolidaySwap
+                      normal={<>Overnight orders before noon deliver next business day to JHB &amp; PTA. Economy runs 3–4 business days countrywide.</>}
+                      holiday={<>Over the festive season, orders are dispatched from {HOLIDAY_NOTICE.fulfilmentDate}. Overnight then delivers next business day to JHB &amp; PTA; Economy runs 3–4 business days.</>}
+                    />
+                  </p>
                 </div>
               </div>
             </>

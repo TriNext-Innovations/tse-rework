@@ -1,6 +1,8 @@
 'use client'
 
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import Link from 'next/link'
 import Image from 'next/image'
 import { CartLottie } from '@/components/CartLottie'
@@ -516,7 +518,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               >
                 View Cart
               </Link>
-              <p className="text-[10px] text-center text-[var(--muted)]">Free delivery over R2,000 &middot; Overnight to JHB &amp; PTA</p>
+              <p className="text-[10px] text-center text-[var(--muted)]">Free delivery over R2,000 &middot; <HolidaySwap normal={<>Overnight to JHB &amp; PTA</>} holiday={<>Ships from {HOLIDAY_NOTICE.fulfilmentDateShort}</>} /></p>
             </div>
           )}
         </div>
