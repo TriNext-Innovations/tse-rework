@@ -279,3 +279,38 @@
 /* Keep native form controls (dropdowns, date pickers) legible per theme */
 :root { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
+
+/*
+ * ─── FESTIVE SEASON NOTICE ───────────────────────────────────────────────────
+ * Driven entirely by attributes the <head> script in app/layout.tsx stamps on
+ * <html> before paint (see lib/holiday-notice.ts):
+ *   data-holiday            notice is in date → banner, homepage card, checkout notes
+ *   data-holiday-dismissed  shopper closed the banner this session → banner only
+ * --holiday-h is the banner's height; everything pinned to the top of the
+ * viewport adds it, so with the notice off (0px) the layout is exactly as before.
+ * Deliberately unlayered so it beats Tailwind's utilities layer.
+ * TODO(claus): delete this block with lib/holiday-notice.ts after 5 Jan 2027.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+:root { --holiday-h: 0px; }
+html[data-holiday]:not([data-holiday-dismissed]) { --holiday-h: 2.5rem; }
+@media (min-width: 640px) {
+  html[data-holiday]:not([data-holiday-dismissed]) { --holiday-h: 2.25rem; }
+}
+html[data-holiday]:not([data-holiday-dismissed]) body { padding-top: var(--holiday-h); }
+
+.holiday-banner,
+.holiday-only { display: none; }
+html[data-holiday]:not([data-holiday-dismissed]) .holiday-banner { display: flex; }
+html[data-holiday] .holiday-only { display: block; }
+
+/* Holiday version of the copy (components/HolidaySwap.tsx): delivery-speed
+   promises swap to the festive dispatch date while the notice is in date. */
+.holiday-only-inline { display: none; }
+html[data-holiday] .holiday-only-inline { display: inline; }
+html[data-holiday] .holiday-hide { display: none; }
+
+@media print {
+  .holiday-banner { display: none !important; }
+  html[data-holiday] body { padding-top: 0; }
+}

@@ -9,6 +9,8 @@ import { ProductSearch } from './ProductSearch'
 import { siteUrl } from '@/lib/site-url'
 import { SkuLine } from '@/components/catalog/SkuLine'
 import { purchasableCount } from '@/lib/printers'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 
 const BACKEND = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL ?? 'http://localhost:9000'
 const PUB_KEY  = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY ?? ''
@@ -75,7 +77,7 @@ export default async function CompatibilityPage({ searchParams }: Props) {
       `}</style>
 
       {/* Nav */}
-      <header className="sticky top-0 z-40 bg-[var(--paper)]/90 backdrop-blur-xl border-b border-[var(--line-2)] px-4 sm:px-8 lg:px-12">
+      <header className="sticky top-[var(--holiday-h)] z-40 bg-[var(--paper)]/90 backdrop-blur-xl border-b border-[var(--line-2)] px-4 sm:px-8 lg:px-12">
         <div className="mx-auto max-w-7xl flex items-center justify-between h-14">
           <Link href="/">
             <Logo width={72} linked={false} />
@@ -266,7 +268,16 @@ export default async function CompatibilityPage({ searchParams }: Props) {
               {[
                 { step: '01', heading: 'Enter your printer', body: 'Type your printer brand and model — e.g. "Brother DCP-L3520cdw" or "Canon PIXMA G3410".' },
                 { step: '02', heading: 'See compatible cartridges', body: 'We show every generic cartridge in our range that works with your printer, with price and SKU.' },
-                { step: '03', heading: 'Add to cart', body: 'Order online or call us. Order before noon and choose Overnight for next-business-day delivery to JHB/PTA.' },
+                {
+                  step: '03',
+                  heading: 'Add to cart',
+                  body: (
+                    <HolidaySwap
+                      normal="Order online or call us. Order before noon and choose Overnight for next-business-day delivery to JHB/PTA."
+                      holiday={<>Order online or call us. Over the festive season, orders are dispatched from {HOLIDAY_NOTICE.fulfilmentDate}.</>}
+                    />
+                  ),
+                },
               ].map(({ step, heading, body }) => (
                 <div key={step} className="flex flex-col gap-3">
                   <div className="font-display text-5xl text-[var(--ink)]/8 leading-none">{step}</div>

@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import Link from 'next/link'
 import { B2B_GROUP_NAME, B2B_MAX_PERCENT, B2B_MIN_THRESHOLD_RAND, B2B_TIERS, formatRand } from '@tse/types'
 import { siteConfig } from '@/lib/site-config'
@@ -145,8 +147,11 @@ export default function B2BPage() {
               Volume pricing for offices, IT resellers, print shops, and schools. Approved accounts
               get {B2B_TIERS[0]!.percent}% off orders from {formatRand(B2B_MIN_THRESHOLD_RAND)} and{' '}
               {B2B_MAX_PERCENT}% from {formatRand(B2B_TIERS[B2B_TIERS.length - 1]!.minRand)} — worked
-              out automatically at checkout, with next-business-day delivery to Johannesburg and
-              Pretoria on our Overnight service.
+              out automatically at checkout, with{' '}
+              <HolidaySwap
+                normal="next-business-day delivery to Johannesburg and Pretoria on our Overnight service."
+                holiday={<>delivery from {HOLIDAY_NOTICE.fulfilmentDate} for orders placed over the festive season.</>}
+              />
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <a href="#apply" className="inline-flex items-center gap-2 bg-[var(--ink)] text-[var(--paper)] rounded-full pl-6 pr-2 py-2.5 text-sm font-semibold hover:bg-[#dfe344] hover:text-[var(--on-accent)] transition-colors">
@@ -348,12 +353,14 @@ export default function B2BPage() {
             {[
               { step: '01', title: 'Apply', body: 'Create your TSE account, then fill in the form above. We review every application manually — usually same business day.' },
               { step: '02', title: 'Get approved', body: 'We approve the account against your email address. Nothing to install, no code to remember — the discount is attached to the account itself.' },
-              { step: '03', title: 'Order and save', body: `Sign in, fill the cart, and the ${B2B_TIERS[0]!.percent}% or ${B2B_MAX_PERCENT}% comes off at checkout on its own. Choose Overnight for next-business-day delivery to JHB/PTA, or arrange delivery on account with our team.` },
-            ].map(({ step, title, body }) => (
+              { step: '03', title: 'Order and save', body: `Sign in, fill the cart, and the ${B2B_TIERS[0]!.percent}% or ${B2B_MAX_PERCENT}% comes off at checkout on its own. Choose Overnight for next-business-day delivery to JHB/PTA, or arrange delivery on account with our team.`, holidayBody: `Sign in, fill the cart, and the ${B2B_TIERS[0]!.percent}% or ${B2B_MAX_PERCENT}% comes off at checkout on its own. Over the festive season, orders are dispatched from ${HOLIDAY_NOTICE.fulfilmentDate}.` },
+            ].map(({ step, title, body, holidayBody }: { step: string; title: string; body: string; holidayBody?: string }) => (
               <div key={step} className="border-t-2 border-[#dfe344] pt-5">
                 <div className="font-display text-5xl font-light text-[#dfe344] leading-none mb-4">{step}</div>
                 <h3 className="font-display text-xl font-light mb-2">{title}</h3>
-                <p className="text-sm text-[var(--ink-2)] leading-relaxed">{body}</p>
+                <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+                  {holidayBody ? <HolidaySwap normal={body} holiday={holidayBody} /> : body}
+                </p>
               </div>
             ))}
           </div>

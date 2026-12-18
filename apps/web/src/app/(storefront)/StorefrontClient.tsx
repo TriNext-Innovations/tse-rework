@@ -7,6 +7,9 @@ import { brandPageHref } from '@/lib/categories'
 import { siteConfig } from '@/lib/site-config'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout'
+import { HolidayCard } from '@/components/HolidayNotice'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import { useAddToCart, addStatusMessage } from '@/lib/add-to-cart'
 import { announceNavigation, bubbleImage, prefersReducedMotion } from '@/lib/motion'
 import {
@@ -331,8 +334,11 @@ export default function StorefrontClient({
 
             <p className="mt-6 sm:mt-8 max-w-xl text-[15px] sm:text-base text-[var(--ink-2)] leading-relaxed">
               South Africa's printer-cartridge specialist since 1987. We make compatibles that print as well as the
-              original — sometimes better — at a fraction of the price. Order before noon, choose Overnight, and it's on your
-              desk tomorrow.
+              original — sometimes better — at a fraction of the price.{' '}
+              <HolidaySwap
+                normal="Order before noon, choose Overnight, and it's on your desk tomorrow."
+                holiday={<>Order now over the festive season and we&apos;ll dispatch from {HOLIDAY_NOTICE.fulfilmentDate}.</>}
+              />
             </p>
 
             <div className="mt-8 sm:mt-10 grid grid-cols-3 gap-4 max-w-md">
@@ -421,7 +427,7 @@ export default function StorefrontClient({
                       <circle cx="7" cy="17.5" r="1.5" />
                       <circle cx="17" cy="17.5" r="1.5" />
                     </svg>
-                    Overnight to JHB &amp; PTA
+                    <HolidaySwap normal={<>Overnight to JHB &amp; PTA</>} holiday={<>Ships from {HOLIDAY_NOTICE.fulfilmentDateShort}</>} />
                   </li>
                 </ul>
 
@@ -478,6 +484,9 @@ export default function StorefrontClient({
           ))}
         </div>
       </section>
+
+      {/* ─────────────── FESTIVE SEASON (self-hiding after 5 Jan 2027) ─────────────── */}
+      <HolidayCard />
 
       {/* ─────────────── BENTO GRID ─────────────── */}
       <section id="bento" className="relative px-4 sm:px-8 lg:px-12 py-20 sm:py-28">
@@ -554,9 +563,18 @@ export default function StorefrontClient({
             <article id="delivery" data-reveal className="bento-card sm:col-span-3 scroll-mt-34 bg-[var(--paper-2)] rounded-[24px] p-7 relative overflow-hidden min-h-[180px]">
               <div className="text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Delivery</div>
               <p className="mt-4 font-display font-light text-3xl sm:text-4xl leading-[1.05] tracking-tight">
-                Order by <span className="font-display-italic">noon</span>,<br />
-                in your printer <span className="text-[var(--magenta)]">tomorrow</span>.<br />
-                <span className="text-base sm:text-lg text-[var(--muted)]">With Overnight delivery to JHB &amp; PTA.</span>
+                <HolidaySwap
+                  normal={<>
+                    Order by <span className="font-display-italic">noon</span>,<br />
+                    in your printer <span className="text-[var(--magenta)]">tomorrow</span>.<br />
+                    <span className="text-base sm:text-lg text-[var(--muted)]">With Overnight delivery to JHB &amp; PTA.</span>
+                  </>}
+                  holiday={<>
+                    Order <span className="font-display-italic">now</span>,<br />
+                    dispatched from <span className="text-[var(--magenta)]">{HOLIDAY_NOTICE.fulfilmentDateShort}</span>.<br />
+                    <span className="text-base sm:text-lg text-[var(--muted)]">Merry Christmas from the TSE team.</span>
+                  </>}
+                />
               </p>
               <div className="mt-5 flex flex-wrap items-center gap-4 text-xs text-[var(--ink-2)]">
                 <span className="inline-flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[var(--magenta)]" /> Warehouse — pickup</span>
@@ -682,7 +700,15 @@ export default function StorefrontClient({
             {[
               { stat: '↓60%', copy: 'Average cost-per-page reduction vs. matching OEM cartridge across the top 50 SKUs.' },
               { stat: '2,400', copy: 'Pages from a single Canon 737 compatible at R300 — that\'s R0.13 a page, black-and-white.' },
-              { stat: '<24h', copy: 'Overnight delivery across Johannesburg and Pretoria on orders placed before 12:00.' },
+              {
+                stat: '<24h',
+                copy: (
+                  <HolidaySwap
+                    normal="Overnight delivery across Johannesburg and Pretoria on orders placed before 12:00."
+                    holiday={<>Overnight delivery across Johannesburg and Pretoria resumes when we dispatch again from {HOLIDAY_NOTICE.fulfilmentDate}.</>}
+                  />
+                ),
+              },
               { stat: '1987', copy: 'The year TSE started servicing offices out of Kya Sands. We\'ve been refining the recipe ever since.' },
             ].map(({ stat, copy }) => (
               <div key={stat} className="border-t border-[var(--ink)]/15 pt-5">

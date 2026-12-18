@@ -3,6 +3,9 @@ import { siteConfig } from '@/lib/site-config'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout'
 import { FinalizeOrder } from './FinalizeOrder'
+import { HolidayInlineNotice } from '@/components/HolidayNotice'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 
 const BACKEND = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL ?? 'http://localhost:9000'
 const PUB_KEY  = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY ?? ''
@@ -57,10 +60,21 @@ export default async function OrderConfirmedPage() {
           Your payment was received securely via PayFast and your order is in our system. Our team will pack it and get it on its way.
         </p>
 
+        <HolidayInlineNotice className="text-left mb-4" />
+
         <div className="bg-[var(--surface)] rounded-[20px] p-6 text-left mb-8 space-y-4">
           {[
             { icon: '📬', heading: 'Confirmation', body: "A confirmation email with your order number and details is on its way to your inbox." },
-            { icon: '🚚', heading: 'Delivery', body: 'We dispatch with your chosen delivery method. Economy takes 3–4 business days; Overnight orders placed before noon are typically delivered the next business day to JHB & PTA. Other areas may vary.' },
+            {
+              icon: '🚚',
+              heading: 'Delivery',
+              body: (
+                <HolidaySwap
+                  normal="We dispatch with your chosen delivery method. Economy takes 3–4 business days; Overnight orders placed before noon are typically delivered the next business day to JHB & PTA. Other areas may vary."
+                  holiday={<>We&apos;ll dispatch your order with your chosen delivery method from {HOLIDAY_NOTICE.fulfilmentDate}. Economy then takes 3–4 business days; Overnight is typically delivered the next business day to JHB &amp; PTA.</>}
+                />
+              ),
+            },
             { icon: '💳', heading: 'Payment', body: 'Paid in full online via PayFast — no further payment is needed.' },
           ].map(({ icon, heading, body }) => (
             <div key={heading} className="flex items-start gap-3">

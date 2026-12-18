@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
+import { HOLIDAY_NOTICE, isHolidayNoticeActive } from '../src/lib/holiday-notice'
 
 export const BACKEND = process.env.E2E_BACKEND_URL ?? 'http://localhost:9000'
 const MAIL_DIR = process.env.E2E_MAIL_DIR ?? join(__dirname, '../../../.local-mail')
@@ -81,6 +82,15 @@ export async function payAndInterceptPayfast(page: Page): Promise<URLSearchParam
     await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>PayFast (intercepted by E2E)</p>' })
   })
   await page.getByRole('button', { name: /pay online via payfast/i }).click()
+  // Festive season: the shopper must acknowledge the delivery date before
+  // leaving for PayFast. Same date check as the storefront, so this step drops
+  // out on its own once the notice expires.
+  // TODO(claus): remove with lib/holiday-notice.ts after 5 Jan 2027.
+  if (isHolidayNoticeActive()) {
+    const notice = page.getByRole('dialog', { name: /delivered from/i })
+    await expect(notice).toContainText(HOLIDAY_NOTICE.fulfilmentDate)
+    await notice.getByRole('button', { name: /continue to payment/i }).click()
+  }
   await expect.poll(() => body, { message: 'POST to PayFast' }).not.toBeNull()
   // Let the browser finish landing on the (intercepted) PayFast page, as a real
   // customer would, so the next navigation isn't racing the form submit.

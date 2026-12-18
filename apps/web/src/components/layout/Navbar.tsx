@@ -189,7 +189,7 @@ const { customer, loading: authLoading } = useAuth()
           Named for view transitions so it holds still while page content
           moves under it (::view-transition-group(site-header) in motion.css). */}
       <ViewTransition name="site-header">
-      <header className="navbar-glass fixed top-4 left-4 right-4 z-40 flex items-center justify-between px-3 sm:px-5 py-2.5">
+      <header className="navbar-glass fixed top-[calc(1rem+var(--holiday-h))] left-4 right-4 z-40 flex items-center justify-between px-3 sm:px-5 py-2.5">
 
         {/* Logo */}
         <Link href="/" className="flex items-center gap-2 pl-1 flex-shrink-0">

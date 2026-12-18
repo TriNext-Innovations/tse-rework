@@ -5,6 +5,9 @@ import Image from 'next/image'
 import { B2B_GROUP_NAME, formatRand, nextB2BTier } from '@tse/types'
 import { useCart } from '@/contexts/CartContext'
 import { PromoCodeField } from '@/components/PromoCodeField'
+import { HolidayInlineNotice } from '@/components/HolidayNotice'
+import { HolidaySwap } from '@/components/HolidaySwap'
+import { HOLIDAY_NOTICE } from '@/lib/holiday-notice'
 import { useAuth } from '@/contexts/AuthContext'
 
 export default function CartPageClient() {
@@ -120,8 +123,9 @@ export default function CartPageClient() {
 
           {/* Order summary */}
           <div className="lg:col-span-1">
-            <div className="bg-[var(--surface)] rounded-[20px] p-6 sticky top-24">
+            <div className="bg-[var(--surface)] rounded-[20px] p-6 sticky top-[calc(6rem+var(--holiday-h))]">
               <h2 className="font-display font-light text-xl mb-6">Order Summary</h2>
+              <HolidayInlineNotice className="mb-6" />
 
               <div className="space-y-3 text-sm">
                 <div className="flex justify-between">
@@ -171,11 +175,19 @@ export default function CartPageClient() {
 
               <div className="mt-4 space-y-2">
                 {[
-                  '✓ Guaranteed to work or money back',
-                  '🚚 Next-day delivery available JHB & PTA',
-                  '🔒 Secure checkout',
-                ].map((t) => (
-                  <p key={t} className="text-[11px] text-[var(--muted)] flex items-center gap-1.5">{t}</p>
+                  { key: 'guarantee', text: '✓ Guaranteed to work or money back' },
+                  {
+                    key: 'delivery',
+                    text: (
+                      <HolidaySwap
+                        normal="🚚 Next-day delivery available JHB & PTA"
+                        holiday={<>🎄 Orders ship from {HOLIDAY_NOTICE.fulfilmentDate}</>}
+                      />
+                    ),
+                  },
+                  { key: 'secure', text: '🔒 Secure checkout' },
+                ].map(({ key, text }) => (
+                  <p key={key} className="text-[11px] text-[var(--muted)] flex items-center gap-1.5">{text}</p>
                 ))}
               </div>
             </div>
